@@ -1,5 +1,5 @@
 /* =====================================================================
-   DROPPIT · El corazón de internet
+   DROPPIT · Suelta tu gota, haz crecer el mar
    - Supabase (auth, base de datos, storage, realtime) si config.js tiene datos
    - Modo demo (localStorage + BroadcastChannel) si no
    ===================================================================== */
@@ -431,7 +431,7 @@ function createDemoBackend() {
       { id: 'u-vale', username: 'vale.cine', display_name: 'Vale', color: '#d97706' },
     ].map((u) => ({ ...u, created_at: new Date(now - 30 * 86400000).toISOString() }));
     const posts = [
-      { id: 1, user_id: 'u-droppit', channel: 'general', flair: 'social', title: 'Bienvenido al corazón de internet', content: 'Únete a comunidades, vota lo que te guste y sigue a la gente que te interesa. Prueba el botón "Escuchar" para oír cualquier post en voz alta.', created_at: now - 300 * min },
+      { id: 1, user_id: 'u-droppit', channel: 'general', flair: 'social', title: 'Suelta tu gota, haz crecer el mar', content: 'Únete a comunidades, vota lo que te guste y sigue a la gente que te interesa. Prueba el botón "Escuchar" para oír cualquier post en voz alta.', created_at: now - 300 * min },
       { id: 2, user_id: 'u-luna', channel: 'tecnologia', flair: 'pregunta', title: '¿Qué lenguaje recomiendan para empezar a programar en 2026?', content: 'Estoy entre Python y JavaScript. Quiero hacer páginas web pero también algo de inteligencia artificial.', created_at: now - 180 * min },
       { id: 3, user_id: 'u-nico', channel: 'gaming', flair: 'arte', title: 'Por fin terminé mi primer juego indie', content: 'Lo hice en 3 meses con Godot. Es un plataformas corto, acepto críticas', created_at: now - 95 * min },
       { id: 4, user_id: 'u-vale', channel: 'cine', flair: 'discusion', title: 'Película que viste y no puedes dejar de pensar en ella', content: 'Yo empiezo: Interestelar. Cada vez que la veo encuentro algo nuevo.', created_at: now - 40 * min },
