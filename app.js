@@ -113,7 +113,8 @@ function toast(msg, type = '') {
 }
 // Avatar: la gota del logo sobre el color que elige cada usuario
 // Si la persona subió una foto, se muestra la foto recortada en círculo
-const avatarHTML = (u, cls = '') => `<span class="avatar ${cls}" style="background:${esc(u?.color || '#2f7bff')}" title="u/${esc(u?.username || '')}">${u?.avatar_url
+// Con la persona activa, el avatar lleva el puntico verde (clase "online")
+const avatarHTML = (u, cls = '') => `<span class="avatar ${cls} ${u?.id && state.online.has(u.id) ? 'online' : ''}" data-uid="${esc(u?.id || '')}" style="background:${esc(u?.color || '#2f7bff')}" title="u/${esc(u?.username || '')}">${u?.avatar_url
   ? `<img src="${esc(u.avatar_url)}" alt="" loading="lazy">`
   : '<svg viewBox="0 0 128 128" aria-hidden="true"><use href="#av"/></svg>'}</span>`;
 
@@ -128,7 +129,8 @@ const ACCENTS = [
   { id: 'turquesa', name: 'Turquesa', a: '#0891b2', b: '#2563eb' },
   { id: 'grafito', name: 'Grafito', a: '#475569', b: '#94a3b8' },
 ];
-const DEFAULT_PREFS = { mode: 'system', accent: 'azul', bg: 'plain', text: 'md', corners: 'round', density: 'cozy' };
+// presence: 'on' muestra a los demás que estás activo; 'off' te oculta
+const DEFAULT_PREFS = { mode: 'system', accent: 'azul', bg: 'plain', text: 'md', corners: 'round', density: 'cozy', presence: 'on' };
 const readPrefs = (p) => {
   const out = { ...DEFAULT_PREFS };
   for (const k of Object.keys(DEFAULT_PREFS)) if (typeof p?.[k] === 'string') out[k] = p[k];
@@ -276,7 +278,22 @@ async function createSupabaseBackend(cfg) {
       return () => sb.removeChannel(ch);
     },
   };
-  return Object.assign(api, createSupabaseChat(sb, token));
+  return Object.assign(api, createSupabaseChat(sb, token), {
+    // Presencia en vivo: quién tiene Droppit abierto. No guarda nada en la base de datos.
+    presence(onChange) {
+      const ch = sb.channel('droppit-presence', { config: { presence: { key: uid() } } });
+      let me = null, ready = false;
+      ch.on('presence', { event: 'sync' }, () => {
+        const ids = new Set();
+        Object.values(ch.presenceState()).forEach((arr) => arr.forEach((p) => p.uid && ids.add(p.uid)));
+        onChange(ids);
+      }).subscribe((s) => { if (s === 'SUBSCRIBED') { ready = true; if (me) ch.track({ uid: me }); } });
+      return {
+        set(userId) { me = userId; if (!ready) return; userId ? ch.track({ uid: userId }) : ch.untrack(); },
+        stop() { sb.removeChannel(ch); },
+      };
+    },
+  });
 }
 
 // ---------- Mensajes y servidores (Supabase) ----------
@@ -542,6 +559,34 @@ function createDemoBackend() {
       save(db);
     },
     subscribeChat(h) { chatHandlers = h; return () => { chatHandlers = null; }; },
+
+    // Presencia en modo demo: cada pestaña avisa a las demás que sigue abierta
+    presence(onChange) {
+      const pc = 'BroadcastChannel' in window ? new BroadcastChannel('droppit-presence') : null;
+      const seen = new Map();
+      let me = null;
+      const report = () => {
+        const now = Date.now();
+        const ids = new Set([...seen].filter(([, t]) => now - t < 25000).map(([id]) => id));
+        if (me) ids.add(me);
+        onChange(ids);
+      };
+      const beat = () => { if (me) pc?.postMessage({ type: 'here', id: me }); report(); };
+      const bye = () => { if (me) pc?.postMessage({ type: 'bye', id: me }); };
+      if (pc) pc.onmessage = ({ data: d }) => {
+        if (d.type === 'here') seen.set(d.id, Date.now());
+        if (d.type === 'bye') seen.delete(d.id);
+        if (d.type === 'ping') { if (me) pc.postMessage({ type: 'here', id: me }); return; }
+        report();
+      };
+      const iv = setInterval(beat, 10000);
+      addEventListener('pagehide', bye);
+      pc?.postMessage({ type: 'ping' });
+      return {
+        set(id) { if (me && me !== id) bye(); me = id; beat(); },
+        stop() { bye(); clearInterval(iv); removeEventListener('pagehide', bye); pc?.close(); },
+      };
+    },
   };
 
   // Tablas del chat dentro de la base demo; la primera vez crea un servidor de bienvenida
@@ -707,6 +752,7 @@ const state = {
   autoRead: LS.getItem('droppit-autoread') === '1',
   // Mensajes: chats (DMs y servidores), apodos de contactos, chat abierto y mensajes cargados
   chat: { ready: null, chats: [], names: {}, active: null, msgs: {}, unread: {}, reply: null, file: null, filter: '' },
+  online: new Set(), // ids de las personas activas ahora
 };
 let unsubscribe = null;
 
@@ -1065,6 +1111,7 @@ async function enterApp() {
   renderLive(false);
   unsubscribe = api.subscribe(live);
   if (guest) stopChat(); else startChat();
+  startPresence();
   // Enlace compartido: lleva al post
   const target = location.hash.startsWith('#post-') && document.getElementById(location.hash.slice(1));
   if (target) { target.scrollIntoView({ block: 'center' }); target.classList.add('fresh'); }
@@ -1166,6 +1213,7 @@ function openCustomize(tab = 'look') {
     $('#cz-name').value = u.display_name || '';
     $('#cz-bio').value = u.bio || '';
     $('#cz-bio-count').textContent = `${$('#cz-bio').value.length}/160`;
+    $('#cz-presence').checked = prefs.presence !== 'off';
     renderCzAvatar();
     renderUserMenu();
   }
@@ -1229,7 +1277,9 @@ function initCustomize() {
     const sw = e.target.closest('[data-color]');
     if (sw && state.user) return setAvatarColor(sw.dataset.color);
   });
-  $('#cz-reset').addEventListener('click', () => { for (const [k, v] of Object.entries(DEFAULT_PREFS)) setPref(k, v); toast('Apariencia restablecida'); });
+  // Restablecer la apariencia no toca tu privacidad (estado en línea)
+  $('#cz-reset').addEventListener('click', () => { for (const [k, v] of Object.entries(DEFAULT_PREFS)) if (k !== 'presence') setPref(k, v); toast('Apariencia restablecida'); });
+  $('#cz-presence').addEventListener('change', (e) => setPresencePref(e.target.checked));
   $('#cz-photo').addEventListener('change', (e) => onPhotoChosen(e.target.files[0]));
   $('#cz-photo-remove').addEventListener('click', removePhoto);
   $('#cz-bio').addEventListener('input', () => { $('#cz-bio-count').textContent = `${$('#cz-bio').value.length}/160`; });
@@ -1434,7 +1484,8 @@ function renderChatHead() {
   let sub, actions;
   if (c.kind === 'dm') {
     const u = profileOf(dmOther(c));
-    sub = state.chat.names[u.id] ? `${esc(u.display_name)} · u/${esc(u.username)}` : `u/${esc(u.username)}`;
+    sub = (state.online.has(u.id) ? '<span class="online-text">En línea</span> · ' : '')
+      + (state.chat.names[u.id] ? `${esc(u.display_name)} · u/${esc(u.username)}` : `u/${esc(u.username)}`);
     actions = `<button type="button" class="btn btn-ghost btn-sm" data-chat="nickname" title="Ponerle un apodo"><svg><use href="#i-edit"/></svg> Apodo</button>
       <button type="button" class="btn btn-ghost btn-sm" data-act="author" data-uid="${esc(u.id)}">Ver perfil</button>`;
   } else {
@@ -1824,6 +1875,26 @@ function confirmTap(btn, label) {
   btn.innerHTML = label; btn.classList.add('danger');
   setTimeout(() => { if (btn.isConnected) { btn.dataset.sure = ''; btn.innerHTML = old; btn.classList.remove('danger'); } }, 3000);
   return false;
+}
+
+// ---------- Activo ahora (puntico verde) ----------
+let presence = null;
+const showMePresence = () => !!state.user && prefs.presence !== 'off';
+function setOnline(ids) {
+  state.online = ids;
+  $$('.avatar[data-uid]').forEach((a) => a.classList.toggle('online', !!a.dataset.uid && ids.has(a.dataset.uid)));
+  if (state.view === 'messages') renderChatHead();
+}
+function startPresence() {
+  presence?.stop(); presence = null;
+  if (!api.presence) return;
+  try { presence = api.presence(setOnline); presence.set(showMePresence() ? state.user.id : null); }
+  catch (e) { console.warn('No se pudo activar el estado en línea', e); }
+}
+function setPresencePref(on) {
+  setPref('presence', on ? 'on' : 'off');
+  presence?.set(showMePresence() ? state.user.id : null);
+  toast(on ? 'Ahora los demás ven cuando estás activo' : 'Listo: nadie ve cuando estás activo');
 }
 
 function bindChat() {

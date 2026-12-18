@@ -604,3 +604,12 @@ video.msg-media { cursor: auto; }
   .ms-hint { display: none; }
   .msg { padding-left: 12px; padding-right: 12px; }
 }
+
+/* ============================ Activo ahora (puntico verde) ============================ */
+.avatar.online { overflow: visible; position: relative; }
+.avatar.online > img, .avatar.online > svg { border-radius: inherit; }
+.avatar.online::after { content: ''; position: absolute; right: -1px; bottom: -1px; width: 32%; height: 32%; min-width: 9px; min-height: 9px; max-width: 16px; max-height: 16px; border-radius: 50%; background: #22c55e; box-shadow: 0 0 0 2.5px var(--card); }
+.avatar.srv.online::after { display: none; }
+.online-text { color: #22c55e; font-weight: 700; }
+.presence-sample { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: #22c55e; margin-left: 4px; vertical-align: 1px; }
+.switch small { display: block; font-size: 12px; font-weight: 500; margin-top: 2px; }

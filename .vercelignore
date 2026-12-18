@@ -1,0 +1,5 @@
+# Archivos del proyecto que no deben publicarse en la página
+.claude
+supabase
+CLAUDE.md
+README.md
