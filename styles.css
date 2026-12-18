@@ -607,7 +607,8 @@ video.msg-media { cursor: auto; }
 
 /* ============================ Activo ahora (puntico verde) ============================ */
 .avatar.online { overflow: visible; position: relative; }
-.avatar.online > img, .avatar.online > svg { border-radius: inherit; }
+/* La foto queda fija dentro del círculo aunque el puntico sobresalga */
+.avatar.online > img, .avatar.online > svg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
 .avatar.online::after { content: ''; position: absolute; right: -1px; bottom: -1px; width: 32%; height: 32%; min-width: 9px; min-height: 9px; max-width: 16px; max-height: 16px; border-radius: 50%; background: #22c55e; box-shadow: 0 0 0 2.5px var(--card); }
 .avatar.srv.online::after { display: none; }
 .online-text { color: #22c55e; font-weight: 700; }
