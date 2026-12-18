@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Droppit · El corazón de internet</title>
+  <meta name="claude:search" content="Droppit es una red social de comunidades al estilo de un foro: publicas posts con título, texto, imagen, GIF, audio o video, votas, sigues a otras personas y ves el feed actualizarse en vivo. Cada post se puede escuchar en voz alta. Diseño claro con azul y una gota sonriente como logo." />
+  <meta name="description" content="Droppit: bienvenido al corazón de internet. Comunidades, votos y posts que puedes escuchar." />
+  <link rel="icon" type="image/svg+xml" href="logo.svg" />
+  <link rel="apple-touch-icon" href="logo.svg" />
+  <meta name="theme-color" content="#2f7bff" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+  <!-- Aplica el modo claro/oscuro guardado antes de pintar, para que no parpadee -->
+  <script>try { var p = JSON.parse(localStorage.getItem('droppit-prefs') || '{}'); if (p.mode === 'light' || p.mode === 'dark') document.documentElement.dataset.theme = p.mode; } catch (e) {}</script>
+</head>
+<body>
+  <!-- SVG sprite -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <linearGradient id="grad" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0" stop-color="#2f7bff" /><stop offset="1" stop-color="#7c5cff" />
+      </linearGradient>
+    </defs>
+    <symbol id="i-drop" viewBox="0 0 24 24"><path d="M12 2.5s7 7.4 7 12.3a7 7 0 0 1-14 0C5 9.9 12 2.5 12 2.5z" /></symbol>
+    <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 3.5 4 12.5h5V20h6v-7.5h5z" stroke-linejoin="round" /></symbol>
+    <symbol id="i-share" viewBox="0 0 24 24"><path d="M12 15V4M7.5 8.5 12 4l4.5 4.5M5 13v6h14v-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></symbol>
+    <symbol id="i-speaker" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9H4z" /><path d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" /></symbol>
+    <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3" fill="none" stroke="currentColor" stroke-width="2" /><circle cx="9" cy="10" r="2" /><path d="M5 18l5-5 3 3 2-2 4 4" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" /></symbol>
+    <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" /></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.5v15l12-7.5z" /></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><rect x="6" y="4.5" width="4" height="15" rx="1" /><rect x="14" y="4.5" width="4" height="15" rx="1" /></symbol>
+    <symbol id="i-next" viewBox="0 0 24 24"><path d="M5 5v14l10-7zM17 5h2.5v14H17z" /></symbol>
+    <symbol id="i-prev" viewBox="0 0 24 24"><path d="M19 5v14L9 12zM4.5 5H7v14H4.5z" /></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" /></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4.5h6V7M6.5 7l1 13h9l1-13" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" /></symbol>
+    <symbol id="i-chev" viewBox="0 0 24 24"><path d="M7 10l5 5 5-5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" /></symbol>
+    <!-- Avatar: la gota del logo, el fondo lo pone el color de cada usuario -->
+    <symbol id="av" viewBox="0 0 128 128">
+      <path d="M68 27 C74 39 96 58 96 81 A30 30 0 0 1 36 81 C36 58 62 39 68 27 Z" fill="#000" opacity=".14" />
+      <path d="M64 23 C70 35 92 54 92 77 A28 28 0 0 1 36 77 C36 54 58 35 64 23 Z" fill="#fff" />
+      <ellipse cx="54.5" cy="77" rx="4.4" ry="5.4" fill="#0f1b4c" />
+      <ellipse cx="73.5" cy="77" rx="4.4" ry="5.4" fill="#0f1b4c" />
+      <path d="M56 89.5 Q64 95 72 89.5" fill="none" stroke="#0f1b4c" stroke-width="3.6" stroke-linecap="round" />
+    </symbol>
+    <symbol id="i-palette" viewBox="0 0 24 24"><path d="M12 3a9 9 0 0 0 0 18c1.2 0 1.8-.8 1.8-1.7 0-.5-.2-.9-.5-1.2-.3-.3-.5-.7-.5-1.2 0-.9.8-1.7 1.7-1.7H16.5A4.5 4.5 0 0 0 21 10.7C21 6.4 17 3 12 3z" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" /><circle cx="7.5" cy="11" r="1.4" /><circle cx="10.5" cy="7.3" r="1.4" /><circle cx="15" cy="7.6" r="1.4" /></symbol>
+    <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 20.5 4 11.5h5V4h6v7.5h5z" stroke-linejoin="round" /></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="2" /><path d="M16 16l4.5 4.5" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" /></symbol>
+  </svg>
+
+  <!-- ============ AUTH ============ -->
+  <section id="auth" class="auth" hidden>
+    <div class="auth-card">
+      <button type="button" class="icon-btn auth-close" data-auth-close aria-label="Cerrar"><svg><use href="#i-x" /></svg></button>
+      <div class="brand brand-lg">
+        <img class="brand-icon" src="logo.svg" alt="" />
+        <span>Droppit</span>
+      </div>
+      <p class="auth-tagline">Bienvenido al corazón de internet</p>
+      <p class="auth-sub">Únete a comunidades, vota lo mejor, sigue a la gente que te interesa y escucha los posts en voz alta.</p>
+
+      <div class="tabs" role="tablist">
+        <button class="tab active" data-auth-tab="login" role="tab">Entrar</button>
+        <button class="tab" data-auth-tab="signup" role="tab">Crear cuenta</button>
+      </div>
+
+      <form id="auth-form" class="auth-form" autocomplete="on">
+        <label class="field only-supabase"><span>Correo</span>
+          <input type="email" name="email" placeholder="tu@correo.com" autocomplete="email" />
+        </label>
+        <label class="field only-supabase"><span>Contraseña</span>
+          <input type="password" name="password" placeholder="Mínimo 6 caracteres" minlength="6" autocomplete="current-password" />
+        </label>
+        <label class="field only-signup only-demo-login"><span>Usuario</span>
+          <input type="text" name="username" placeholder="ej. luna_codes" autocomplete="username" />
+        </label>
+        <label class="field only-signup"><span>Nombre para mostrar</span>
+          <input type="text" name="display" placeholder="ej. Mariana Jiménez" maxlength="40" />
+        </label>
+        <p id="auth-secure" class="auth-secure" hidden>Te llevamos a la página segura de inicio de sesión (WorkOS). Puedes entrar con contraseña o con un código que te llega al correo.</p>
+        <p id="auth-error" class="form-error" role="alert"></p>
+        <button class="btn btn-primary btn-block" type="submit" id="auth-submit">Entrar</button>
+      </form>
+
+      <div id="demo-users" class="demo-users only-demo"></div>
+      <p class="auth-foot only-demo">Estás en <strong>modo demo</strong>: los datos se guardan en este navegador. Abre otra pestaña con otro usuario para ver el feed en vivo. Configura <code>config.js</code> para usar Supabase.</p>
+    </div>
+  </section>
+
+  <!-- ============ APP ============ -->
+  <div id="app" hidden>
+    <header class="topbar">
+      <div class="brand">
+        <img class="brand-icon" src="logo.svg" alt="" />
+        <span>Droppit</span>
+      </div>
+      <label class="search">
+        <svg><use href="#i-search" /></svg>
+        <input id="search" type="search" placeholder="Buscar en Droppit" aria-label="Buscar" />
+      </label>
+      <div class="topbar-right">
+        <span id="live" class="live" title="Estado de la conexión en tiempo real"><i></i><span>Conectando…</span></span>
+        <span id="mode-badge" class="mode-badge" hidden>DEMO</span>
+        <button id="customize-btn" class="icon-btn" title="Personalizar" aria-label="Personalizar"><svg><use href="#i-palette" /></svg></button>
+        <div id="guest-actions" class="guest-actions" hidden>
+          <button class="btn btn-soft-gray" data-auth="signup">Regístrate</button>
+          <button class="btn btn-primary" data-auth="login">Iniciar sesión</button>
+        </div>
+        <div class="user-menu" id="user-menu">
+          <button id="me-chip" class="me-chip" aria-haspopup="menu" aria-expanded="false" aria-controls="user-dropdown"></button>
+          <div id="user-dropdown" class="dropdown" role="menu" hidden>
+            <div id="dd-head" class="dd-head"></div>
+            <button class="dd-item" data-menu="profile" role="menuitem">Ver perfil</button>
+            <button class="dd-item" data-menu="edit-profile" role="menuitem">Editar perfil y foto</button>
+            <button class="dd-item" data-menu="customize" role="menuitem">Personalizar apariencia</button>
+            <div class="dd-sep"></div>
+            <button class="dd-item" data-menu="logout" role="menuitem">Cerrar sesión</button>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <div class="layout">
+      <!-- Izquierda -->
+      <aside class="side side-left">
+        <section id="join-card" class="card join-card" hidden>
+          <img class="join-logo" src="logo.svg" alt="" />
+          <h2>Bienvenido al corazón de internet</h2>
+          <button class="btn join-btn" data-auth="login">Iniciar sesión</button>
+          <button class="btn join-btn" data-auth="signup">Crear cuenta con tu correo</button>
+          <p class="join-legal">Puedes entrar con contraseña o con un código que te llega al correo. Al continuar, aceptas tratar con respeto a los demás: todo lo que publicas es público.</p>
+        </section>
+        <nav class="nav-group">
+          <button class="nav-item active" data-view="all"><span>Inicio</span></button>
+          <button class="nav-item" data-view="popular"><span>Popular</span></button>
+          <button class="nav-item" data-view="following"><span>Siguiendo</span></button>
+        </nav>
+        <nav class="nav-group">
+          <h4>Comunidades</h4>
+          <div id="channel-list"></div>
+        </nav>
+      </aside>
+
+      <!-- Centro -->
+      <main class="main">
+        <form id="composer" class="card composer">
+          <div class="composer-top">
+            <span id="composer-avatar" class="avatar"></span>
+            <div class="composer-fields">
+              <input id="post-title" type="text" maxlength="300" placeholder="Crear post: escribe un título" aria-label="Título" />
+              <textarea id="post-text" rows="2" maxlength="1000" placeholder="Texto (opcional)"></textarea>
+            </div>
+          </div>
+          <div id="image-preview" class="image-preview" hidden>
+            <div id="media-preview"></div>
+            <button type="button" class="icon-btn remove-img" aria-label="Quitar archivo"><svg><use href="#i-x" /></svg></button>
+          </div>
+          <div class="composer-bar">
+            <select id="post-channel" aria-label="Comunidad"></select>
+            <select id="post-flair" aria-label="Etiqueta"></select>
+            <label class="media-btn" title="Agregar imagen, GIF, audio MP3 o video MP4">
+              <svg><use href="#i-image" /></svg><span>Imagen, GIF, MP3 o MP4</span>
+              <input id="post-image" type="file" accept="image/*,.gif,audio/mpeg,.mp3,video/mp4,video/webm,video/quicktime,.mp4,.mov" hidden />
+            </label>
+            <button type="button" id="dictate" class="icon-btn" title="Dictar por voz" hidden><svg><use href="#i-mic" /></svg></button>
+            <span id="char-count" class="char-count">0/1000</span>
+            <button id="publish" class="btn btn-primary" type="submit" disabled>Publicar</button>
+          </div>
+        </form>
+
+        <div id="profile-banner" class="card profile-banner" hidden></div>
+
+        <div class="feed-toolbar">
+          <div class="seg" role="group" aria-label="Ordenar">
+            <button class="seg-btn active" data-sort="new">Nuevos</button>
+            <button class="seg-btn" data-sort="top">Top</button>
+          </div>
+          <span id="feed-title" class="feed-title"></span>
+          <button id="listen-feed" class="btn btn-soft btn-sm">Escuchar feed</button>
+        </div>
+
+        <div id="feed" class="feed" aria-live="polite"></div>
+      </main>
+
+      <!-- Derecha -->
+      <aside class="side side-right">
+        <section class="card radio-card">
+          <h3>Droppit Radio</h3>
+          <p>Escucha el feed en voz alta mientras haces otra cosa.</p>
+          <button id="radio-play" class="btn btn-primary btn-block">Reproducir feed</button>
+          <label class="switch">
+            <input type="checkbox" id="auto-read" />
+            <span class="slider"></span>
+            <span>Leer en voz alta los drops nuevos que lleguen en vivo</span>
+          </label>
+          <label class="field-inline">Velocidad
+            <select id="rate-side">
+              <option value="0.8">0.8×</option><option value="1" selected>1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option>
+            </select>
+          </label>
+        </section>
+
+        <section class="card">
+          <h3>Comunidades populares</h3>
+          <div id="top-communities" class="people"></div>
+        </section>
+
+        <section class="card">
+          <h3>Personas para seguir</h3>
+          <div id="people" class="people"></div>
+        </section>
+
+        <section class="card about">
+          <h3>Bienvenido al corazón de internet</h3>
+          <p>Droppit es donde pasan las conversaciones: únete a comunidades, vota lo que vale la pena, sigue a quien te interesa y escucha cualquier post en voz alta.</p>
+          <p class="muted">Respeta a los demás. Todo lo que publicas es público.</p>
+          <p class="muted"><strong>Colaborador:</strong> Felipe Castañeda Moreno</p>
+        </section>
+
+        <footer class="side-footer">
+          <nav>
+            <button data-view="all">Inicio</button>
+            <button data-view="popular">Popular</button>
+            <button data-view="following">Siguiendo</button>
+          </nav>
+          <p>Droppit © 2026. El corazón de internet.</p>
+        </footer>
+      </aside>
+    </div>
+
+    <!-- Reproductor -->
+    <div id="player" class="player" hidden>
+      <div class="player-info">
+        <span id="player-avatar" class="avatar"></span>
+        <div>
+          <div id="player-title" class="player-title"></div>
+          <div id="player-sub" class="player-sub"></div>
+        </div>
+      </div>
+      <div class="player-controls">
+        <button class="icon-btn" data-player="prev" aria-label="Anterior"><svg><use href="#i-prev" /></svg></button>
+        <button class="icon-btn play-btn" data-player="toggle" aria-label="Pausar/Reproducir"><svg><use href="#i-pause" /></svg></button>
+        <button class="icon-btn" data-player="next" aria-label="Siguiente"><svg><use href="#i-next" /></svg></button>
+        <select id="rate" aria-label="Velocidad">
+          <option value="0.8">0.8×</option><option value="1" selected>1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option>
+        </select>
+        <button class="icon-btn" data-player="stop" aria-label="Cerrar reproductor"><svg><use href="#i-x" /></svg></button>
+      </div>
+      <div class="player-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+    </div>
+  </div>
+
+  <!-- ============ PERSONALIZAR ============ -->
+  <section id="customize" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="cz-title">
+    <div class="modal-card">
+      <header class="modal-head">
+        <h2 id="cz-title">Personalizar</h2>
+        <button type="button" class="icon-btn" data-cz-close aria-label="Cerrar"><svg><use href="#i-x" /></svg></button>
+      </header>
+      <div class="cz-tabs" role="tablist">
+        <button class="cz-tab active" data-cz-tab="look" role="tab">Apariencia</button>
+        <button class="cz-tab" data-cz-tab="profile" role="tab">Mi perfil</button>
+      </div>
+
+      <div class="cz-pane" data-cz-pane="look">
+        <div class="cz-group">
+          <span class="cz-label">Modo</span>
+          <div class="cz-seg" data-pref="mode">
+            <button data-val="light">Claro</button><button data-val="dark">Oscuro</button><button data-val="system">Automático</button>
+          </div>
+        </div>
+        <div class="cz-group">
+          <span class="cz-label">Color principal</span>
+          <div id="cz-accents" class="cz-accents" data-pref="accent"></div>
+        </div>
+        <div class="cz-group">
+          <span class="cz-label">Fondo de la página</span>
+          <div class="cz-seg" data-pref="bg">
+            <button data-val="plain">Liso</button><button data-val="soft">Teñido</button><button data-val="gradient">Degradado</button>
+          </div>
+        </div>
+        <div class="cz-group">
+          <span class="cz-label">Tamaño del texto</span>
+          <div class="cz-seg" data-pref="text">
+            <button data-val="sm">Pequeño</button><button data-val="md">Normal</button><button data-val="lg">Grande</button>
+          </div>
+        </div>
+        <div class="cz-group">
+          <span class="cz-label">Bordes</span>
+          <div class="cz-seg" data-pref="corners">
+            <button data-val="round">Redondeados</button><button data-val="square">Rectos</button>
+          </div>
+        </div>
+        <div class="cz-group">
+          <span class="cz-label">Feed</span>
+          <div class="cz-seg" data-pref="density">
+            <button data-val="cozy">Cómodo</button><button data-val="compact">Compacto</button>
+          </div>
+        </div>
+        <p id="cz-sync" class="cz-note"></p>
+        <button type="button" id="cz-reset" class="btn btn-ghost btn-sm">Restablecer apariencia</button>
+      </div>
+
+      <div class="cz-pane" data-cz-pane="profile" hidden>
+        <div id="cz-guest" class="cz-note" hidden>Inicia sesión para cambiar tu foto, tu nombre y tu biografía.</div>
+        <form id="cz-profile-form" class="cz-profile">
+          <div class="cz-avatar-row">
+            <span id="cz-avatar" class="avatar"></span>
+            <div class="cz-avatar-actions">
+              <label class="btn btn-primary btn-sm">Cambiar foto
+                <input id="cz-photo" type="file" accept="image/*" hidden />
+              </label>
+              <button type="button" id="cz-photo-remove" class="btn btn-ghost btn-sm">Quitar foto</button>
+              <small class="muted">JPG, PNG o GIF. Se recorta en círculo.</small>
+            </div>
+          </div>
+          <label class="field"><span>Nombre para mostrar</span>
+            <input id="cz-name" type="text" maxlength="40" required />
+          </label>
+          <label class="field"><span>Biografía <em id="cz-bio-count" class="muted">0/160</em></span>
+            <textarea id="cz-bio" rows="3" maxlength="160" placeholder="Cuéntale a la gente quién eres"></textarea>
+          </label>
+          <div class="cz-group">
+            <span class="cz-label">Color del avatar (cuando no tienes foto)</span>
+            <div id="swatches" class="swatches" role="radiogroup" aria-label="Color del avatar"></div>
+          </div>
+          <button type="submit" id="cz-save" class="btn btn-primary">Guardar perfil</button>
+        </form>
+      </div>
+    </div>
+  </section>
+
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="config.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
