@@ -60,6 +60,8 @@ function mediaKind(file) {
   if (t.startsWith('video/') || /\.(mp4|mov|webm)$/.test(n)) return 'video';
   return null;
 }
+// Un mensaje con sticker es una imagen cuya dirección termina en #sticker (no hace falta cambiar la base de datos)
+const STICKER_TAG = '#sticker';
 const MEDIA_LABEL = { image: 'una imagen', gif: 'un GIF', audio: 'un audio', video: 'un video' };
 const chan = (id) => CHANNELS.find((c) => c.id === id) || { id, name: id };
 // Etiquetas de post: la píldora de color junto al título
@@ -351,6 +353,13 @@ function createSupabaseChat(sb, token) {
       fail(error); return data;
     },
     async deleteMessage(id) { fail((await sb.from('messages').delete().eq('id', id)).error); },
+    // Sticker ya recortado (PNG/WebP con transparencia): se guarda tal cual, sin pasarlo a JPG
+    async uploadSticker(user, blob) {
+      const ext = blob.type === 'image/gif' ? 'gif' : blob.type === 'image/png' ? 'png' : 'webp';
+      const path = `${user.id}/stickers/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+      fail((await sb.storage.from('post-images').upload(path, blob, { contentType: blob.type || 'image/webp' })).error);
+      return sb.storage.from('post-images').getPublicUrl(path).data.publicUrl;
+    },
     async listContactNames(me) {
       const { data, error } = await sb.from('contact_names').select('contact_id, nickname').eq('owner_id', me);
       if (missing(error)) return {};
@@ -545,6 +554,7 @@ function createDemoBackend() {
     async renameChat(chatId, name) { const db = chatDB(); db.chats.find((c) => c.id === chatId).name = name; save(db); emit({ type: 'chats' }); },
     async leaveChat(chatId, me) { const db = chatDB(); db.chat_members = db.chat_members.filter((m) => !(m.chat_id === chatId && m.user_id === me)); save(db); emit({ type: 'chats' }); },
     async listMessages(chatId) { return chatDB().messages.filter((m) => m.chat_id === chatId).sort((a, b) => new Date(a.created_at) - new Date(b.created_at)); },
+    async uploadSticker(user, blob) { return blobToDataURL(blob); },
     async sendMessage({ chatId, user, content, file, mediaUrl, mediaType, post, forwarded, replyTo }) {
       let media_url = mediaUrl || null, media_type = mediaType || null;
       if (file) {
@@ -1189,8 +1199,8 @@ function setPref(key, val) {
   if (state.user) {
     clearTimeout(prefsSaveTimer);
     prefsSaveTimer = setTimeout(() => {
-      state.user.prefs = prefs;
-      api.updateProfile(state.user.id, { prefs }).catch((e) => console.warn('No se guardó la apariencia en la cuenta', e));
+      state.user.prefs = { ...prefs, stickers: myStickers() };
+      api.updateProfile(state.user.id, { prefs: state.user.prefs }).catch((e) => console.warn('No se guardó la apariencia en la cuenta', e));
     }, 600);
   }
 }
@@ -1438,7 +1448,8 @@ function linkPreviewHTML(text) {
     <span><b>${esc(url.hostname.replace(/^www\./, ''))}</b><small>${esc(path.length > 70 ? path.slice(0, 70) + '…' : path || '/')}</small></span></a>`;
 }
 const hhmm = (iso) => new Date(iso).toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit' });
-const snippet = (m) => m.content || (m.post ? `Post: ${m.post.title || ''}` : m.forwarded ? 'Mensaje reenviado' : m.media_type ? MEDIA_LABEL[m.media_type] : '');
+const isSticker = (url) => typeof url === 'string' && url.endsWith(STICKER_TAG);
+const snippet = (m) => m.content || (m.post ? `Post: ${m.post.title || ''}` : m.forwarded ? 'Mensaje reenviado' : isSticker(m.media_url) ? 'un sticker' : m.media_type ? MEDIA_LABEL[m.media_type] : '');
 // Copia de un post para reenviarlo (si luego lo borran, el mensaje sigue mostrando lo que era)
 const postSnapshot = (p) => ({
   id: p.id, title: p.title || null, content: (p.content || '').slice(0, 500) || null, image_url: p.image_url || null, media_type: p.media_type || null,
@@ -1463,6 +1474,7 @@ function renderChatBadge() {
 function chatMediaHTML(url, kind) {
   if (!url) return '';
   const src = esc(url);
+  if (isSticker(url)) return `<img class="msg-sticker" src="${src}" alt="Sticker" loading="lazy">`;
   if (kind === 'video') return `<video class="msg-media" src="${src}" controls playsinline preload="metadata"></video>`;
   if (kind === 'audio') return `<audio class="msg-audio" src="${src}" controls preload="metadata"></audio>`;
   return `<div class="msg-media-wrap"><img class="msg-media" src="${src}" alt="${kind === 'gif' ? 'GIF' : 'Imagen'}" loading="lazy" data-act="zoom">${kind === 'gif' ? '<span class="gif-tag">GIF</span>' : ''}</div>`;
@@ -1495,6 +1507,7 @@ function msgHTML(m, prev) {
     <div class="msg-tools">
       <button type="button" data-msg="reply" title="Responder" aria-label="Responder"><svg><use href="#i-reply"/></svg></button>
       <button type="button" data-msg="forward" title="Reenviar" aria-label="Reenviar"><svg><use href="#i-forward"/></svg></button>
+      ${stickerToolHTML(m)}
       ${mine ? '<button type="button" data-msg="delete" title="Borrar" aria-label="Borrar"><svg><use href="#i-trash"/></svg></button>' : ''}
     </div>
   </div>`;
@@ -1992,6 +2005,116 @@ function setPresencePref(on) {
   toast(on ? 'Ahora los demás ven cuando estás activo' : 'Listo: nadie ve cuando estás activo');
 }
 
+// ---------- Stickers ----------
+// Tu colección se guarda en tu cuenta (junto a tus preferencias) y en este navegador
+const MAX_STICKERS = 60;
+const stickerKey = () => `droppit-stickers-${state.user?.id || 'anon'}`;
+function myStickers() {
+  const fromAccount = state.user?.prefs?.stickers;
+  if (Array.isArray(fromAccount)) return fromAccount.filter((u) => typeof u === 'string');
+  try { return JSON.parse(LS.getItem(stickerKey()) || '[]'); } catch { return []; }
+}
+function saveStickers(list) {
+  list = [...new Set(list)].slice(0, MAX_STICKERS);
+  LS.setItem(stickerKey(), JSON.stringify(list));
+  if (!state.user) return;
+  state.user.prefs = { ...(state.user.prefs || {}), ...prefs, stickers: list };
+  api.updateProfile(state.user.id, { prefs: state.user.prefs }).catch((e) => console.warn('No se guardaron los stickers en la cuenta', e));
+  renderStickerPanel();
+}
+function addSticker(url) {
+  const list = myStickers();
+  if (list.includes(url)) { toast('Ese sticker ya está en tu colección'); return; }
+  saveStickers([url, ...list]);
+  toast('Sticker guardado. Búscalo en el botón de stickers 🙂');
+}
+// Recorta la foto en cuadrado, con esquinas redondas y borde blanco, como un sticker
+async function makeStickerBlob(src) {
+  const img = new Image();
+  img.crossOrigin = 'anonymous';
+  await new Promise((ok, no) => { img.onload = ok; img.onerror = () => no(new Error('No se pudo abrir la imagen')); img.src = src; });
+  const S = 320, pad = 10, border = 9, r = 58;
+  const c = document.createElement('canvas'); c.width = c.height = S;
+  const g = c.getContext('2d');
+  g.shadowColor = 'rgba(0, 0, 0, .28)'; g.shadowBlur = 10; g.shadowOffsetY = 3;
+  g.beginPath(); g.roundRect(pad, pad, S - 2 * pad, S - 2 * pad, r); g.fillStyle = '#fff'; g.fill();
+  g.shadowColor = 'transparent';
+  const i = pad + border, side = Math.min(img.naturalWidth, img.naturalHeight);
+  g.save(); g.beginPath(); g.roundRect(i, i, S - 2 * i, S - 2 * i, r - border); g.clip();
+  g.drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, i, i, S - 2 * i, S - 2 * i);
+  g.restore();
+  const type = document.createElement('canvas').toDataURL('image/webp').startsWith('data:image/webp') ? 'image/webp' : 'image/png';
+  return new Promise((ok, no) => c.toBlob((b) => (b ? ok(b) : no(new Error('No se pudo crear el sticker'))), type, 0.9));
+}
+async function createSticker(src, isGif) {
+  let url;
+  if (isGif) url = src; // los GIF se guardan tal cual para que sigan moviéndose
+  else {
+    let blob;
+    try { blob = await makeStickerBlob(src); }
+    catch (e) { console.warn(e); url = src; } // si la imagen viene de un sitio que no deja recortarla, se usa entera
+    if (blob) url = await api.uploadSticker(state.user, blob);
+  }
+  addSticker(url);
+}
+function stickerToolHTML(m) {
+  if (!m.media_url || !state.user) return '';
+  if (isSticker(m.media_url)) {
+    return myStickers().includes(m.media_url.slice(0, -STICKER_TAG.length)) ? ''
+      : '<button type="button" data-msg="save-sticker" title="Guardar este sticker" aria-label="Guardar este sticker"><svg><use href="#i-sticker"/></svg></button>';
+  }
+  return m.media_type === 'image' || m.media_type === 'gif'
+    ? '<button type="button" data-msg="sticker" title="Hacer sticker" aria-label="Hacer sticker"><svg><use href="#i-sticker"/></svg></button>' : '';
+}
+async function stickerFromMessage(m, btn) {
+  btn.disabled = true; toast('Creando sticker…');
+  try { await createSticker(m.media_url, m.media_type === 'gif'); }
+  catch (e) { toast('No se pudo crear el sticker: ' + e.message, 'error'); }
+  finally { btn.disabled = false; }
+}
+async function stickerFromFile(file) {
+  if (!file || !/^image\//.test(file.type)) { toast('Elige una foto o un GIF', 'error'); return; }
+  toast('Creando sticker…');
+  const local = URL.createObjectURL(file);
+  try {
+    if (file.type === 'image/gif') addSticker(await api.uploadSticker(state.user, file));
+    else addSticker(await api.uploadSticker(state.user, await makeStickerBlob(local)));
+  } catch (e) { toast('No se pudo crear el sticker: ' + e.message, 'error'); }
+  finally { URL.revokeObjectURL(local); }
+}
+function renderStickerPanel() {
+  const grid = $('#sticker-grid');
+  if (!grid) return;
+  const list = myStickers();
+  grid.innerHTML = list.map((u) => `<div class="sticker-cell"><button type="button" class="sticker-send" data-url="${esc(u)}" title="Enviar sticker"><img src="${esc(u)}" alt="Sticker" loading="lazy"></button><button type="button" class="sticker-del" data-del="${esc(u)}" title="Quitar de mi colección" aria-label="Quitar de mi colección">×</button></div>`).join('')
+    + '<label class="sticker-new" title="Crear sticker desde una foto"><svg><use href="#i-plus"/></svg><span>Desde una foto</span><input type="file" accept="image/*" hidden></label>';
+  $('#sticker-empty').hidden = list.length > 0;
+}
+function toggleStickerPanel(open) {
+  const p = $('#sticker-panel');
+  open = open ?? p.hidden;
+  p.hidden = !open;
+  $('#ms-sticker-btn').classList.toggle('on', open);
+  if (open) renderStickerPanel();
+}
+function bindStickers() {
+  $('#ms-sticker-btn').addEventListener('click', () => toggleStickerPanel());
+  const p = $('#sticker-panel');
+  p.addEventListener('click', async (e) => {
+    const del = e.target.closest('[data-del]');
+    if (del) { saveStickers(myStickers().filter((u) => u !== del.dataset.del)); return; }
+    const b = e.target.closest('.sticker-send');
+    const c = chatById(state.chat.active);
+    if (!b || !c) return;
+    toggleStickerPanel(false);
+    try { await sendChat(c.id, { mediaUrl: b.dataset.url + STICKER_TAG, mediaType: 'image' }); }
+    catch (ex) { toast('No se pudo enviar el sticker: ' + ex.message, 'error'); }
+  });
+  p.addEventListener('change', (e) => { if (e.target.type === 'file') { stickerFromFile(e.target.files[0]); e.target.value = ''; } });
+  document.addEventListener('click', (e) => { if (!p.hidden && !e.target.closest('#sticker-panel, #ms-sticker-btn')) toggleStickerPanel(false); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !p.hidden) toggleStickerPanel(false); });
+}
+
 function bindChat() {
   const ms = $('#messenger');
   ms.addEventListener('click', async (e) => {
@@ -2038,6 +2161,8 @@ function bindChat() {
     if (!m) return;
     if (a === 'reply') { state.chat.reply = m.id; renderReply(); $('#ms-text').focus(); }
     if (a === 'forward') forwardMessage(m);
+    if (a === 'sticker') stickerFromMessage(m, mb);
+    if (a === 'save-sticker') addSticker(m.media_url.slice(0, -STICKER_TAG.length));
     if (a === 'delete' && confirmTap(mb, '<svg><use href="#i-trash"/></svg>')) {
       try { await api.deleteMessage(m.id); chatLive.onMessageDeleted(m.id); }
       catch (ex) { toast('No se pudo borrar: ' + ex.message, 'error'); }
@@ -2045,6 +2170,7 @@ function bindChat() {
   });
   $('#ms-filter').addEventListener('input', (e) => { state.chat.filter = e.target.value.trim(); renderChatList(); });
   $('#ms-form').addEventListener('submit', onChatSubmit);
+  bindStickers();
   $('#ms-file').addEventListener('change', (e) => setChatFile(e.target.files[0]));
   const ta = $('#ms-text');
   ta.addEventListener('input', () => { autosizeChat(); sendTyping(!ta.value.trim()); });
