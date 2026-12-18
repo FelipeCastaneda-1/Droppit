@@ -276,7 +276,75 @@ async function createSupabaseBackend(cfg) {
       return () => sb.removeChannel(ch);
     },
   };
-  return api;
+  return Object.assign(api, createSupabaseChat(sb, token));
+}
+
+// ---------- Mensajes y servidores (Supabase) ----------
+// Las tablas se crean con supabase/chat.sql. Si aún no existen, chatReady() devuelve false.
+function createSupabaseChat(sb, token) {
+  const fail = (error) => { if (error) throw error; };
+  const MSG = 'id, chat_id, user_id, content, media_url, media_type, post, forwarded, reply_to, created_at';
+  const missing = (e) => !!e && (['42P01', 'PGRST205', 'PGRST202', 'PGRST200'].includes(e.code) || /does not exist|schema cache/i.test(e.message || ''));
+  return {
+    async chatReady() {
+      const { error } = await sb.from('chats').select('id').limit(1);
+      if (missing(error)) return false;
+      fail(error); return true;
+    },
+    async listChats(me) {
+      const { data, error } = await sb.from('chat_members')
+        .select('chat:chats(id, kind, name, owner_id, created_at, last_message_at, members:chat_members(user_id))').eq('user_id', me);
+      fail(error);
+      return data.map((r) => r.chat).filter(Boolean).map((c) => ({ ...c, members: (c.members || []).map((m) => m.user_id) }));
+    },
+    async openDM(me, other) { const { data, error } = await sb.rpc('droppit_open_dm', { other }); fail(error); return data; },
+    async createServer(me, name, memberIds) {
+      const { data, error } = await sb.rpc('droppit_create_server', { server_name: name, member_ids: memberIds }); fail(error); return data;
+    },
+    async addMembers(chatId, memberIds) { fail((await sb.rpc('droppit_add_members', { chat: chatId, member_ids: memberIds })).error); },
+    async renameChat(chatId, name) { fail((await sb.from('chats').update({ name }).eq('id', chatId)).error); },
+    async leaveChat(chatId, me) { fail((await sb.from('chat_members').delete().match({ chat_id: chatId, user_id: me })).error); },
+    async listMessages(chatId) {
+      const { data, error } = await sb.from('messages').select(MSG).eq('chat_id', chatId).order('created_at', { ascending: false }).limit(200);
+      fail(error); return data.reverse();
+    },
+    async sendMessage({ chatId, user, content, file, mediaUrl, mediaType, post, forwarded, replyTo }) {
+      let media_url = mediaUrl || null, media_type = mediaType || null;
+      if (file) {
+        media_type = mediaKind(file);
+        const blob = media_type === 'image' ? await resizeImage(file) : file;
+        const ext = media_type === 'image' ? 'jpg' : media_type === 'gif' ? 'gif'
+          : ((file.name || '').split('.').pop() || (media_type === 'audio' ? 'mp3' : 'mp4')).toLowerCase();
+        const path = `${user.id}/chat/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+        const type = blob.type || { gif: 'image/gif', audio: 'audio/mpeg', video: 'video/mp4' }[media_type] || 'image/jpeg';
+        fail((await sb.storage.from('post-images').upload(path, blob, { contentType: type })).error);
+        media_url = sb.storage.from('post-images').getPublicUrl(path).data.publicUrl;
+      }
+      const row = { chat_id: chatId, user_id: user.id, content: content || null, media_url, media_type, post: post || null, forwarded: forwarded || null, reply_to: replyTo || null };
+      const { data, error } = await sb.from('messages').insert(row).select(MSG).single();
+      fail(error); return data;
+    },
+    async deleteMessage(id) { fail((await sb.from('messages').delete().eq('id', id)).error); },
+    async listContactNames(me) {
+      const { data, error } = await sb.from('contact_names').select('contact_id, nickname').eq('owner_id', me);
+      if (missing(error)) return {};
+      fail(error); return Object.fromEntries(data.map((r) => [r.contact_id, r.nickname]));
+    },
+    async setContactName(me, contactId, nickname) {
+      if (nickname) fail((await sb.from('contact_names').upsert({ owner_id: me, contact_id: contactId, nickname }, { onConflict: 'owner_id,contact_id' })).error);
+      else fail((await sb.from('contact_names').delete().match({ owner_id: me, contact_id: contactId })).error);
+    },
+    subscribeChat(h) {
+      token().then((t) => t && sb.realtime.setAuth(t)).catch(() => {});
+      const ch = sb.channel('droppit-chat')
+        .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, ({ new: m }) => h.onMessage(m))
+        .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'messages' }, ({ old }) => h.onMessageDeleted(old.id))
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'chats' }, () => h.onChats())
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'chat_members' }, () => h.onChats())
+        .subscribe();
+      return () => sb.removeChannel(ch);
+    },
+  };
 }
 
 // =====================================================================
@@ -309,8 +377,15 @@ function createDemoBackend() {
     if (evt.type === 'vote') handlers.onVote(evt.postId, evt.userId, evt.value);
     if (evt.type === 'profile') handlers.onProfile?.();
   }
-  const emit = (evt) => { bc?.postMessage(evt); setTimeout(() => dispatch(evt), 0); };
-  if (bc) bc.onmessage = (e) => dispatch(e.data);
+  let chatHandlers = null;
+  function dispatchChat(evt) {
+    if (!chatHandlers) return;
+    if (evt.type === 'message') { const m = (load().messages || []).find((x) => x.id === evt.id); if (m) chatHandlers.onMessage(m); }
+    if (evt.type === 'message-deleted') chatHandlers.onMessageDeleted(evt.id);
+    if (evt.type === 'chats') chatHandlers.onChats();
+  }
+  const emit = (evt) => { bc?.postMessage(evt); setTimeout(() => { dispatch(evt); dispatchChat(evt); }, 0); };
+  if (bc) bc.onmessage = (e) => { dispatch(e.data); dispatchChat(e.data); };
 
   function seed() {
     const now = Date.now(), min = 60000;
@@ -407,7 +482,86 @@ function createDemoBackend() {
       return u;
     },
     subscribe(h) { handlers = h; setTimeout(() => h.onStatus('SUBSCRIBED'), 250); return () => { handlers = null; }; },
+
+    // ---------- Mensajes y servidores (demo) ----------
+    async chatReady() { return true; },
+    async listChats(me) {
+      const db = chatDB();
+      return db.chats.filter((c) => db.chat_members.some((m) => m.chat_id === c.id && m.user_id === me))
+        .map((c) => ({ ...c, members: db.chat_members.filter((m) => m.chat_id === c.id).map((m) => m.user_id) }));
+    },
+    async openDM(me, other) {
+      const db = chatDB();
+      const key = [me, other].sort().join('|');
+      let c = db.chats.find((x) => x.dm_key === key);
+      if (!c) {
+        c = { id: uid(), kind: 'dm', name: null, owner_id: me, dm_key: key, created_at: new Date().toISOString(), last_message_at: new Date().toISOString() };
+        db.chats.push(c);
+        db.chat_members.push({ chat_id: c.id, user_id: me }, { chat_id: c.id, user_id: other });
+        save(db); emit({ type: 'chats' });
+      }
+      return c.id;
+    },
+    async createServer(me, name, memberIds) {
+      const db = chatDB();
+      const now = new Date().toISOString();
+      const c = { id: uid(), kind: 'server', name: name.trim().slice(0, 40), owner_id: me, dm_key: null, created_at: now, last_message_at: now };
+      db.chats.push(c);
+      [me, ...memberIds.filter((x) => x !== me)].forEach((u) => db.chat_members.push({ chat_id: c.id, user_id: u }));
+      save(db); emit({ type: 'chats' });
+      return c.id;
+    },
+    async addMembers(chatId, memberIds) {
+      const db = chatDB();
+      memberIds.forEach((u) => { if (!db.chat_members.some((m) => m.chat_id === chatId && m.user_id === u)) db.chat_members.push({ chat_id: chatId, user_id: u }); });
+      save(db); emit({ type: 'chats' });
+    },
+    async renameChat(chatId, name) { const db = chatDB(); db.chats.find((c) => c.id === chatId).name = name; save(db); emit({ type: 'chats' }); },
+    async leaveChat(chatId, me) { const db = chatDB(); db.chat_members = db.chat_members.filter((m) => !(m.chat_id === chatId && m.user_id === me)); save(db); emit({ type: 'chats' }); },
+    async listMessages(chatId) { return chatDB().messages.filter((m) => m.chat_id === chatId).sort((a, b) => new Date(a.created_at) - new Date(b.created_at)); },
+    async sendMessage({ chatId, user, content, file, mediaUrl, mediaType, post, forwarded, replyTo }) {
+      let media_url = mediaUrl || null, media_type = mediaType || null;
+      if (file) {
+        media_type = mediaKind(file);
+        if (media_type !== 'image' && file.size > 3 * 1024 * 1024) throw new Error('En modo demo el archivo debe pesar menos de 3 MB.');
+        media_url = await blobToDataURL(media_type === 'image' ? await resizeImage(file, 900, 0.72) : file);
+      }
+      const db = chatDB();
+      const m = { id: uid(), chat_id: chatId, user_id: user.id, content: content || null, media_url, media_type, post: post || null, forwarded: forwarded || null, reply_to: replyTo || null, created_at: new Date().toISOString() };
+      db.messages.push(m);
+      const c = db.chats.find((x) => x.id === chatId); if (c) c.last_message_at = m.created_at;
+      save(db); emit({ type: 'message', id: m.id });
+      return m;
+    },
+    async deleteMessage(id) { const db = chatDB(); db.messages = db.messages.filter((m) => m.id !== id); save(db); emit({ type: 'message-deleted', id }); },
+    async listContactNames(me) { return Object.fromEntries(chatDB().contact_names.filter((n) => n.owner_id === me).map((n) => [n.contact_id, n.nickname])); },
+    async setContactName(me, contactId, nickname) {
+      const db = chatDB();
+      db.contact_names = db.contact_names.filter((n) => !(n.owner_id === me && n.contact_id === contactId));
+      if (nickname) db.contact_names.push({ owner_id: me, contact_id: contactId, nickname });
+      save(db);
+    },
+    subscribeChat(h) { chatHandlers = h; return () => { chatHandlers = null; }; },
   };
+
+  // Tablas del chat dentro de la base demo; la primera vez crea un servidor de bienvenida
+  function chatDB() {
+    const db = load();
+    if (!db.chats) {
+      const now = Date.now();
+      const sid = 'chat-bienvenida';
+      db.chats = [{ id: sid, kind: 'server', name: 'Bienvenida', owner_id: 'u-droppit', dm_key: null, created_at: new Date(now - 3600000).toISOString(), last_message_at: new Date(now - 600000).toISOString() }];
+      db.chat_members = db.users.map((u) => ({ chat_id: sid, user_id: u.id }));
+      db.messages = [
+        { id: uid(), chat_id: sid, user_id: 'u-droppit', content: '¡Bienvenidos al primer servidor de Droppit! Aquí pueden hablar en grupo, mandar GIFs y reenviar posts.', created_at: new Date(now - 900000).toISOString() },
+        { id: uid(), chat_id: sid, user_id: 'u-luna', content: 'Holaaa 👋 ¿alguien ya probó arrastrar una imagen desde otra pestaña?', created_at: new Date(now - 600000).toISOString() },
+      ];
+      db.contact_names = [];
+      save(db);
+    }
+    db.chat_members ||= []; db.messages ||= []; db.contact_names ||= [];
+    return db;
+  }
 }
 
 // =====================================================================
@@ -541,7 +695,9 @@ function markSpeaking(scroll) {
 //  ESTADO + RENDER
 // =====================================================================
 const CFG = window.DROPPIT_CONFIG || {};
-const USE_SUPABASE = !!(CFG.SUPABASE_URL && CFG.SUPABASE_ANON_KEY && CFG.WORKOS_CLIENT_ID && window.supabase);
+// Con ?demo en la dirección se usa el modo demo (datos solo en este navegador), útil para probar sin tocar la base real
+const FORCE_DEMO = new URLSearchParams(location.search).has('demo');
+const USE_SUPABASE = !FORCE_DEMO && !!(CFG.SUPABASE_URL && CFG.SUPABASE_ANON_KEY && CFG.WORKOS_CLIENT_ID && window.supabase);
 let api = null; // se crea en init(): el backend de Supabase espera a que cargue WorkOS
 
 const state = {
@@ -549,6 +705,8 @@ const state = {
   view: 'all', channel: null, author: null, flair: null, sort: 'new', query: '',
   fresh: new Set(), speakingId: null, file: null, authTab: 'login',
   autoRead: LS.getItem('droppit-autoread') === '1',
+  // Mensajes: chats (DMs y servidores), apodos de contactos, chat abierto y mensajes cargados
+  chat: { ready: null, chats: [], names: {}, active: null, msgs: {}, unread: {}, reply: null, file: null, filter: '' },
 };
 let unsubscribe = null;
 
@@ -615,6 +773,7 @@ function postHTML(p) {
       <footer class="post-actions">
         <div class="vote ${voteClass(p)}">${voteHTML(p)}</div>
         <button class="share" data-act="share"><svg><use href="#i-share"/></svg> Compartir</button>
+        <button class="fwd" data-act="forward" title="Enviar a un DM o servidor"><svg><use href="#i-forward"/></svg> Reenviar</button>
         <button class="listen ${state.speakingId === p.id ? 'on' : ''}" data-act="listen"><svg><use href="#i-speaker"/></svg> Escuchar</button>
         ${mine ? `<button class="del" data-act="delete"><svg><use href="#i-trash"/></svg> Borrar</button>` : ''}
       </footer>
@@ -674,19 +833,27 @@ async function renderProfileBanner() {
   if (!u) { el.hidden = true; return; }
   const posts = state.posts.filter((p) => p.user_id === u.id);
   const drops = posts.reduce((s, p) => s + score(p), 0);
+  const other = !!state.user && u.id !== state.user.id;
+  const nick = state.chat.names[u.id];
   const draw = (followers) => {
     el.innerHTML = `${avatarHTML(u, 'lg')}
-      <div><h2>${esc(u.display_name)}</h2><div class="muted">u/${esc(u.username)}</div>
+      <div><h2>${esc(nick || u.display_name)}</h2><div class="muted">${nick ? `${esc(u.display_name)} · ` : ''}u/${esc(u.username)}</div>
       ${u.bio ? `<p class="bio">${esc(u.bio)}</p>` : ''}
       <div class="stats"><span><b>${posts.length}</b> posts</span><span><b>${drops}</b> votos recibidos</span><span><b>${followers}</b> seguidores</span></div></div>
-      <div class="actions">${followBtn(u.id)}<button class="icon-btn" data-act="close-profile" aria-label="Cerrar perfil"><svg><use href="#i-x"/></svg></button></div>`;
+      <div class="actions">${followBtn(u.id)}${other ? `<button class="btn btn-primary btn-sm" data-act="dm" data-uid="${esc(u.id)}"><svg><use href="#i-chat"/></svg> Mensaje</button>
+        <button class="icon-btn" data-act="nickname" data-uid="${esc(u.id)}" title="Ponerle un apodo" aria-label="Ponerle un apodo"><svg><use href="#i-edit"/></svg></button>` : ''}<button class="icon-btn" data-act="close-profile" aria-label="Cerrar perfil"><svg><use href="#i-x"/></svg></button></div>`;
   };
   el.hidden = false;
   draw('…');
   try { const n = await api.countFollowers(u.id); if (state.author === u.id) draw(n); } catch { draw('–'); }
 }
 
-function renderAll() { renderNav(); renderFeed(); renderPeople(); renderProfileBanner(); }
+function renderAll() {
+  // Abrir un perfil o una comunidad desde el chat te lleva de vuelta al feed
+  if (state.view === 'messages' && (state.channel || state.author)) state.view = 'all';
+  if (state.view === 'messages' && !state.user) { state.view = 'all'; requireLogin('Inicia sesión para ver tus mensajes.'); }
+  renderNav(); renderFeed(); renderPeople(); renderProfileBanner(); syncChatView();
+}
 
 function updateVote(p, pop = false) {
   const el = $(`.post[data-id="${p.id}"] .vote`);
@@ -897,6 +1064,7 @@ async function enterApp() {
   unsubscribe?.();
   renderLive(false);
   unsubscribe = api.subscribe(live);
+  if (guest) stopChat(); else startChat();
   // Enlace compartido: lleva al post
   const target = location.hash.startsWith('#post-') && document.getElementById(location.hash.slice(1));
   if (target) { target.scrollIntoView({ block: 'center' }); target.classList.add('fresh'); }
@@ -1147,6 +1315,632 @@ function setupDictation() {
 }
 
 // =====================================================================
+//  MENSAJES: DMs y servidores al estilo Discord
+// =====================================================================
+let chatUnsub = null;
+let chatLoading = Promise.resolve();
+const READ_KEY = 'droppit-chat-read';
+const readMarks = () => { try { return JSON.parse(LS.getItem(READ_KEY) || '{}'); } catch { return {}; } };
+function markRead(chatId) {
+  const r = readMarks(); r[chatId] = new Date().toISOString();
+  LS.setItem(READ_KEY, JSON.stringify(r));
+  delete state.chat.unread[chatId];
+  renderChatBadge();
+}
+
+const profileOf = (id) => state.profiles.find((u) => u.id === id) || (state.user?.id === id ? state.user : null)
+  || state.posts.find((p) => p.user_id === id)?.author || { id, username: 'usuario', display_name: 'Usuario', color: '#94a3b8' };
+// Nombre que ves de una persona: tu apodo para ella o su nombre
+const nameOf = (id) => state.chat.names[id] || profileOf(id).display_name;
+const chatById = (id) => state.chat.chats.find((c) => c.id === id);
+const dmOther = (c) => c.members.find((m) => m !== state.user?.id) || state.user?.id;
+const chatTitle = (c) => (c.kind === 'dm' ? nameOf(dmOther(c)) : c.name || 'Servidor');
+const sortedChats = () => [...state.chat.chats].sort((a, b) => new Date(b.last_message_at) - new Date(a.last_message_at));
+function serverIcon(c, cls = '') {
+  const hue = [...String(c.id)].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) % 360, 7);
+  return `<span class="avatar srv ${cls}" style="background:hsl(${hue} 62% 48%)">${esc((c.name || 'S').trim()[0] || 'S')}</span>`;
+}
+const chatIcon = (c, cls = '') => (c.kind === 'dm' ? avatarHTML(profileOf(dmOther(c)), cls) : serverIcon(c, cls));
+const linkify = (text) => esc(text).replace(/https?:\/\/[^\s<]+[^\s<.,;:!?)\]'"]/g, (u) => `<a href="${u}" target="_blank" rel="noopener noreferrer">${u}</a>`);
+const hhmm = (iso) => new Date(iso).toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit' });
+const snippet = (m) => m.content || (m.post ? `Post: ${m.post.title || ''}` : m.forwarded ? 'Mensaje reenviado' : m.media_type ? MEDIA_LABEL[m.media_type] : '');
+// Copia de un post para reenviarlo (si luego lo borran, el mensaje sigue mostrando lo que era)
+const postSnapshot = (p) => ({
+  id: p.id, title: p.title || null, content: (p.content || '').slice(0, 500) || null, image_url: p.image_url || null, media_type: p.media_type || null,
+  channel: p.channel, author: { id: p.author.id, username: p.author.username, display_name: p.author.display_name },
+});
+
+function isUnread(c, r = readMarks()) {
+  if (c.id === state.chat.active && state.view === 'messages') return false;
+  if (state.chat.unread[c.id]) return true;
+  const mark = r[c.id];
+  return mark ? new Date(c.last_message_at) > new Date(mark) : new Date(c.last_message_at) - new Date(c.created_at) > 1000;
+}
+function renderChatBadge() {
+  const b = $('#chat-badge');
+  if (!b) return;
+  const r = readMarks();
+  const n = state.chat.chats.filter((c) => isUnread(c, r)).length;
+  b.hidden = !n; b.textContent = n > 9 ? '9+' : String(n);
+}
+
+// ---------- Render ----------
+function chatMediaHTML(url, kind) {
+  if (!url) return '';
+  const src = esc(url);
+  if (kind === 'video') return `<video class="msg-media" src="${src}" controls playsinline preload="metadata"></video>`;
+  if (kind === 'audio') return `<audio class="msg-audio" src="${src}" controls preload="metadata"></audio>`;
+  return `<div class="msg-media-wrap"><img class="msg-media" src="${src}" alt="${kind === 'gif' ? 'GIF' : 'Imagen'}" loading="lazy" data-act="zoom">${kind === 'gif' ? '<span class="gif-tag">GIF</span>' : ''}</div>`;
+}
+function postCardHTML(p) {
+  const visual = p.image_url && (p.media_type === 'image' || p.media_type === 'gif' || !p.media_type);
+  return `<button type="button" class="msg-post" data-msg="open-post" data-pid="${esc(p.id)}">
+    <span class="msg-post-meta">d/${esc(p.channel)} · u/${esc(p.author?.username)}</span>
+    ${p.title ? `<b>${esc(p.title)}</b>` : ''}
+    ${p.content ? `<span class="msg-post-text">${esc(p.content)}</span>` : ''}
+    ${visual ? `<img src="${esc(p.image_url)}" alt="" loading="lazy">` : p.image_url ? `<span class="muted">Incluye ${MEDIA_LABEL[p.media_type] || 'un archivo'}</span>` : ''}
+    <span class="msg-post-cta">Ver post en Droppit →</span></button>`;
+}
+function msgHTML(m, prev) {
+  const mine = m.user_id === state.user?.id;
+  const grouped = prev && prev.user_id === m.user_id && !m.reply_to && new Date(m.created_at) - new Date(prev.created_at) < 5 * 60000;
+  const orig = m.reply_to && (state.chat.msgs[m.chat_id] || []).find((x) => x.id === m.reply_to);
+  const f = m.forwarded;
+  return `<div class="msg ${grouped ? 'grouped' : ''}" data-mid="${esc(m.id)}">
+    ${grouped ? `<time class="msg-side-time">${hhmm(m.created_at)}</time>` : avatarHTML(profileOf(m.user_id))}
+    <div class="msg-body">
+      ${m.reply_to ? `<button type="button" class="msg-quote" data-msg="jump" data-ref="${esc(m.reply_to)}"><svg><use href="#i-reply"/></svg>${orig ? `<b>${esc(nameOf(orig.user_id))}</b><span>${esc(snippet(orig).slice(0, 90))}</span>` : '<i>Mensaje original borrado</i>'}</button>` : ''}
+      ${grouped ? '' : `<div class="msg-meta"><button type="button" class="msg-name" data-act="author" data-uid="${esc(m.user_id)}">${esc(nameOf(m.user_id))}</button><time datetime="${esc(m.created_at)}" title="${esc(new Date(m.created_at).toLocaleString('es'))}">${timeAgo(m.created_at)}</time></div>`}
+      ${m.content ? `<p class="msg-text">${linkify(m.content)}</p>` : ''}
+      ${f ? `<div class="msg-fwd"><span class="msg-fwd-label"><svg><use href="#i-forward"/></svg> Reenviado · ${esc(f.from || 'alguien')}</span>${f.content ? `<p class="msg-text">${linkify(f.content)}</p>` : ''}${f.post ? postCardHTML(f.post) : ''}${chatMediaHTML(f.media_url, f.media_type)}</div>` : ''}
+      ${m.post ? postCardHTML(m.post) : ''}
+      ${chatMediaHTML(m.media_url, m.media_type)}
+    </div>
+    <div class="msg-tools">
+      <button type="button" data-msg="reply" title="Responder" aria-label="Responder"><svg><use href="#i-reply"/></svg></button>
+      <button type="button" data-msg="forward" title="Reenviar" aria-label="Reenviar"><svg><use href="#i-forward"/></svg></button>
+      ${mine ? '<button type="button" data-msg="delete" title="Borrar" aria-label="Borrar"><svg><use href="#i-trash"/></svg></button>' : ''}
+    </div>
+  </div>`;
+}
+
+function renderChatList() {
+  const q = state.chat.filter.toLowerCase();
+  const r = readMarks();
+  const match = (c) => !q || chatTitle(c).toLowerCase().includes(q) || (c.kind === 'dm' && profileOf(dmOther(c)).username.includes(q));
+  const item = (c) => {
+    const sub = c.kind === 'dm' ? `u/${esc(profileOf(dmOther(c)).username)}` : `${c.members.length} miembro${c.members.length === 1 ? '' : 's'}`;
+    return `<button type="button" class="ms-item ${state.chat.active === c.id ? 'active' : ''} ${isUnread(c, r) ? 'unread' : ''}" data-chat-id="${esc(c.id)}">
+      ${chatIcon(c, 'sm')}<span class="ms-item-name"><b>${esc(chatTitle(c))}</b><small>${sub}</small></span>${isUnread(c, r) ? '<i class="ms-dot" aria-label="Sin leer"></i>' : ''}</button>`;
+  };
+  const chats = sortedChats().filter(match);
+  const dms = chats.filter((c) => c.kind === 'dm');
+  // Al buscar, también aparecen personas con las que aún no hablas
+  const talked = new Set(state.chat.chats.filter((c) => c.kind === 'dm').map(dmOther));
+  const people = q ? state.profiles.filter((u) => u.id !== state.user?.id && !talked.has(u.id)
+    && `${nameOf(u.id)} ${u.username}`.toLowerCase().includes(q)).slice(0, 6) : [];
+  $('#ms-dms').innerHTML = dms.map(item).join('')
+    + people.map((u) => `<button type="button" class="ms-item" data-dm-user="${esc(u.id)}">${avatarHTML(u, 'sm')}<span class="ms-item-name"><b>${esc(nameOf(u.id))}</b><small>Escribirle · u/${esc(u.username)}</small></span></button>`).join('')
+    || `<p class="ms-empty">${q ? 'Nada coincide.' : 'Aún no tienes mensajes directos.'}</p>`;
+  const servers = chats.filter((c) => c.kind === 'server');
+  $('#ms-servers').innerHTML = servers.map(item).join('') || `<p class="ms-empty">${q ? 'Nada coincide.' : 'Crea un servidor con +'}</p>`;
+}
+
+function renderChatHead() {
+  const c = chatById(state.chat.active);
+  const h = $('#ms-head');
+  h.hidden = !c;
+  if (!c) { h.innerHTML = ''; return; }
+  let sub, actions;
+  if (c.kind === 'dm') {
+    const u = profileOf(dmOther(c));
+    sub = state.chat.names[u.id] ? `${esc(u.display_name)} · u/${esc(u.username)}` : `u/${esc(u.username)}`;
+    actions = `<button type="button" class="btn btn-ghost btn-sm" data-chat="nickname" title="Ponerle un apodo"><svg><use href="#i-edit"/></svg> Apodo</button>
+      <button type="button" class="btn btn-ghost btn-sm" data-act="author" data-uid="${esc(u.id)}">Ver perfil</button>`;
+  } else {
+    sub = `${c.members.length} miembro${c.members.length === 1 ? '' : 's'} · ${c.members.slice(0, 4).map((id) => esc(nameOf(id))).join(', ')}${c.members.length > 4 ? '…' : ''}`;
+    actions = `${c.owner_id === state.user.id ? '<button type="button" class="btn btn-ghost btn-sm" data-chat="rename" title="Cambiar el nombre del servidor"><svg><use href="#i-edit"/></svg> Nombre</button>' : ''}
+      <button type="button" class="btn btn-ghost btn-sm" data-chat="add-members" title="Agregar personas"><svg><use href="#i-users"/></svg> Agregar</button>
+      <button type="button" class="btn btn-ghost btn-sm" data-chat="leave">Salir</button>`;
+  }
+  h.innerHTML = `<button type="button" class="icon-btn ms-back" data-chat="back" aria-label="Volver a la lista"><svg><use href="#i-back"/></svg></button>
+    ${chatIcon(c)}<div class="ms-head-text"><b>${esc(chatTitle(c))}</b><small>${sub}</small></div>
+    <div class="ms-head-actions">${actions}</div>`;
+}
+
+function renderMessages(stick = true) {
+  const box = $('#ms-msgs');
+  const c = chatById(state.chat.active);
+  $('#ms-form').hidden = !c;
+  if (state.chat.ready === false) {
+    box.innerHTML = `<div class="ms-welcome"><svg><use href="#i-chat"/></svg><h3>Los mensajes aún no están activados</h3>
+      <p>${state.chat.error ? esc(state.chat.error) : 'Falta crear las tablas del chat en la base de datos. El dueño del proyecto de Supabase debe ejecutar una vez el archivo <code>supabase/chat.sql</code> en el SQL Editor.'}</p></div>`;
+    return;
+  }
+  if (state.chat.ready === null) { box.innerHTML = '<div class="ms-welcome"><p>Cargando tus chats…</p></div>'; return; }
+  if (!c) {
+    box.innerHTML = `<div class="ms-welcome"><svg><use href="#i-chat"/></svg><h3>Tus mensajes</h3>
+      <p>Escríbele a alguien, crea un servidor con tus amigos o reenvía posts del feed.</p>
+      <div class="ms-welcome-actions"><button type="button" class="btn btn-primary" data-chat="new-dm">Nuevo mensaje</button><button type="button" class="btn btn-ghost" data-chat="new-server">Crear servidor</button></div></div>`;
+    return;
+  }
+  const list = state.chat.msgs[c.id];
+  if (!list) { box.innerHTML = '<div class="ms-welcome"><p>Cargando mensajes…</p></div>'; return; }
+  const near = box.scrollHeight - box.scrollTop - box.clientHeight < 140;
+  box.innerHTML = `<div class="ms-intro">${chatIcon(c, 'lg')}<h3>${esc(chatTitle(c))}</h3>
+    <p>${c.kind === 'dm' ? `Este es el comienzo de tu conversación con ${esc(chatTitle(c))}.` : `Este es el comienzo del servidor ${esc(chatTitle(c))}.`}</p></div>`
+    + list.map((m, i) => msgHTML(m, list[i - 1])).join('');
+  if (stick || near) box.scrollTop = box.scrollHeight;
+}
+
+function renderReply() {
+  const el = $('#ms-reply');
+  const m = state.chat.reply && (state.chat.msgs[state.chat.active] || []).find((x) => x.id === state.chat.reply);
+  if (!m) { el.hidden = true; el.innerHTML = ''; state.chat.reply = null; return; }
+  el.hidden = false;
+  el.innerHTML = `<svg><use href="#i-reply"/></svg><span>Respondiendo a <b>${esc(nameOf(m.user_id))}</b> · ${esc(snippet(m).slice(0, 80))}</span>
+    <button type="button" class="icon-btn" data-chat="cancel-reply" aria-label="Cancelar respuesta"><svg><use href="#i-x"/></svg></button>`;
+}
+
+function renderMessenger() {
+  renderChatList(); renderChatHead(); renderMessages(); renderReply();
+  $('#messenger').classList.toggle('has-active', !!chatById(state.chat.active));
+}
+
+function syncChatView() {
+  const on = state.view === 'messages' && !!state.user;
+  document.body.classList.toggle('in-chat', on);
+  $('#messenger').hidden = !on;
+  if (on) { renderMessenger(); if (state.chat.active) markRead(state.chat.active); }
+  renderChatBadge();
+}
+
+// ---------- Datos ----------
+function startChat() {
+  stopChat();
+  if (!state.user || !api.chatReady) return;
+  chatLoading = (async () => {
+    try {
+      state.chat.ready = await api.chatReady();
+      if (state.chat.ready) {
+        const [chats, names] = await Promise.all([api.listChats(state.user.id), api.listContactNames(state.user.id)]);
+        state.chat.chats = chats; state.chat.names = names;
+        // La primera vez, lo que ya existía cuenta como leído
+        const r = readMarks(); let changed = false;
+        chats.forEach((c) => { if (!r[c.id]) { r[c.id] = c.last_message_at; changed = true; } });
+        if (changed) LS.setItem(READ_KEY, JSON.stringify(r));
+        chatUnsub = api.subscribeChat(chatLive);
+      }
+    } catch (e) {
+      console.error(e);
+      state.chat.ready = false; state.chat.error = 'No se pudieron cargar tus chats: ' + e.message;
+    }
+    renderChatBadge();
+    if (state.view === 'messages') renderMessenger();
+    renderProfileBanner();
+  })();
+}
+function stopChat() {
+  chatUnsub?.(); chatUnsub = null;
+  Object.assign(state.chat, { ready: null, error: null, chats: [], names: {}, active: null, msgs: {}, unread: {}, reply: null });
+  setChatFile(null);
+  renderChatBadge();
+}
+async function reloadChats() {
+  try { state.chat.chats = await api.listChats(state.user.id); } catch (e) { console.error(e); return; }
+  if (state.chat.active && !chatById(state.chat.active)) state.chat.active = null;
+  renderChatBadge();
+  if (state.view === 'messages') renderMessenger();
+}
+let reloadTimer = null;
+const chatLive = {
+  onMessage(m) {
+    const list = state.chat.msgs[m.chat_id];
+    if (list && !list.some((x) => x.id === m.id)) list.push(m);
+    const c = chatById(m.chat_id);
+    if (!c) { reloadChats(); return; }
+    c.last_message_at = m.created_at;
+    const mine = m.user_id === state.user?.id;
+    const viewing = state.view === 'messages' && state.chat.active === m.chat_id && document.visibilityState === 'visible';
+    if (viewing || mine) markRead(m.chat_id);
+    else {
+      state.chat.unread[m.chat_id] = (state.chat.unread[m.chat_id] || 0) + 1;
+      toast(`${c.kind === 'dm' ? nameOf(m.user_id) : `${chatTitle(c)} · ${nameOf(m.user_id)}`}: ${snippet(m).slice(0, 60)}`);
+    }
+    renderChatBadge();
+    if (state.view === 'messages') { renderChatList(); if (state.chat.active === m.chat_id) renderMessages(mine); }
+  },
+  onMessageDeleted(id) {
+    for (const k of Object.keys(state.chat.msgs)) state.chat.msgs[k] = state.chat.msgs[k].filter((m) => m.id !== id);
+    if (state.view === 'messages') renderMessages(false);
+  },
+  onChats() { clearTimeout(reloadTimer); reloadTimer = setTimeout(reloadChats, 300); },
+};
+
+async function openChat(id) {
+  state.chat.active = id; state.chat.reply = null;
+  if (state.view !== 'messages') {
+    Object.assign(state, { view: 'messages', channel: null, author: null, flair: null });
+    renderAll(); window.scrollTo({ top: 0 });
+  } else renderMessenger();
+  markRead(id);
+  if (!state.chat.msgs[id]) {
+    try { state.chat.msgs[id] = await api.listMessages(id); }
+    catch (e) { state.chat.msgs[id] = []; toast('No se pudieron cargar los mensajes: ' + e.message, 'error'); }
+    if (state.chat.active === id) { renderMessages(true); renderChatHead(); }
+  }
+  if (matchMedia('(hover: hover)').matches) $('#ms-text').focus();
+}
+
+async function startDM(userId) {
+  if (!requireLogin('Inicia sesión para mandar mensajes.')) return;
+  await chatLoading;
+  if (!state.chat.ready) { Object.assign(state, { view: 'messages', author: null, channel: null }); renderAll(); return; }
+  try {
+    const id = await api.openDM(state.user.id, userId);
+    if (!chatById(id)) await reloadChats();
+    openChat(id);
+  } catch (e) { toast('No se pudo abrir el chat: ' + e.message, 'error'); }
+}
+
+async function sendChat(chatId, payload) {
+  const m = await api.sendMessage({ chatId, user: state.user, ...payload });
+  chatLive.onMessage(m);
+  return m;
+}
+async function safeSend(chatId, payload) {
+  const c = chatById(chatId);
+  if (payload.file) toast('Enviando archivo…');
+  try {
+    await sendChat(chatId, payload);
+    if (chatId !== state.chat.active && c) toast(`Enviado a ${chatTitle(c)}`);
+  } catch (e) { toast('No se pudo enviar: ' + e.message, 'error'); }
+}
+
+// ---------- Escribir ----------
+function setChatFile(file) {
+  const box = $('#ms-attach');
+  if (!box) return;
+  if (box.dataset.url) { URL.revokeObjectURL(box.dataset.url); delete box.dataset.url; }
+  state.chat.file = null;
+  const kind = file ? mediaKind(file) : null;
+  if (file && !kind) { toast('Solo se pueden enviar imágenes, GIF, video o audio.', 'error'); file = null; }
+  if (file && file.size > MAX_MB * 1024 * 1024) { toast(`El archivo pesa más de ${MAX_MB} MB.`, 'error'); file = null; }
+  if (!file) { box.hidden = true; box.innerHTML = ''; const inp = $('#ms-file'); if (inp) inp.value = ''; return; }
+  state.chat.file = file;
+  const url = URL.createObjectURL(file);
+  box.dataset.url = url;
+  box.innerHTML = `${kind === 'video' ? `<video src="${url}" muted playsinline></video>` : kind === 'audio' ? '<span class="audio-tag">Audio</span>' : `<img src="${url}" alt="">`}
+    <span class="ms-attach-name">${esc(file.name || MEDIA_LABEL[kind])}</span>
+    <button type="button" class="icon-btn" data-chat="unattach" aria-label="Quitar archivo"><svg><use href="#i-x"/></svg></button>`;
+  box.hidden = false;
+}
+function autosizeChat() { const ta = $('#ms-text'); ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 160) + 'px'; }
+
+async function onChatSubmit(e) {
+  e.preventDefault();
+  const c = chatById(state.chat.active);
+  if (!c) return;
+  const ta = $('#ms-text');
+  const content = ta.value.trim();
+  const file = state.chat.file;
+  if (!content && !file) return;
+  const replyTo = state.chat.reply;
+  const btn = $('#ms-send');
+  btn.disabled = true;
+  ta.value = ''; autosizeChat();
+  state.chat.reply = null; renderReply();
+  setChatFile(null);
+  if (file) toast('Enviando archivo…');
+  try { await sendChat(c.id, { content, file, replyTo }); }
+  catch (ex) {
+    ta.value = content; autosizeChat();
+    if (file) setChatFile(file);
+    toast('No se pudo enviar: ' + ex.message, 'error');
+  } finally { btn.disabled = false; ta.focus(); }
+}
+
+// ---------- Arrastrar y soltar (archivos, imágenes de otras pestañas, enlaces) ----------
+function guessKind(url, tag) {
+  const u = url.toLowerCase().split(/[?#]/)[0];
+  if (u.startsWith('data:image/gif') || u.endsWith('.gif')) return 'gif';
+  if (u.startsWith('data:image/') || /\.(png|jpe?g|webp|avif|bmp)$/.test(u)) return 'image';
+  if (/\.(mp4|webm|mov|m4v)$/.test(u) || tag === 'VIDEO' || tag === 'SOURCE') return 'video';
+  if (/\.(mp3|ogg|wav|m4a)$/.test(u) || tag === 'AUDIO') return 'audio';
+  if (tag === 'IMG') return /giphy|tenor/.test(u) ? 'gif' : 'image';
+  return null;
+}
+async function urlToFile(url, kind) {
+  const r = await fetch(url, { mode: 'cors' });
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  const b = await r.blob();
+  const ext = (b.type.split('/')[1] || { gif: 'gif', image: 'jpg', video: 'mp4', audio: 'mp3' }[kind]).replace('jpeg', 'jpg').split(/[;+]/)[0];
+  return new File([b], `arrastrado.${ext}`, { type: b.type });
+}
+async function sendDropped(chatId, dt) {
+  const files = [...(dt.files || [])];
+  if (files.length) {
+    const ok = files.filter((f) => mediaKind(f));
+    if (!ok.length) return toast('Solo se pueden enviar imágenes, GIF, video o audio.', 'error');
+    for (const f of ok.slice(0, 5)) await safeSend(chatId, { file: f });
+    return;
+  }
+  let src = null, tag = null;
+  const html = dt.getData('text/html');
+  if (html) {
+    const el = new DOMParser().parseFromString(html, 'text/html').querySelector('img[src], video[src], video source[src], audio[src]');
+    if (el) { src = el.getAttribute('src'); tag = el.tagName; }
+  }
+  const uri = (dt.getData('text/uri-list') || '').split(/\r?\n/).find((l) => l && !l.startsWith('#'));
+  const text = (dt.getData('text/plain') || '').trim();
+  const isUrl = (v) => !!v && /^(https?:|data:image\/)/i.test(v);
+  const url = [src, uri, text].find(isUrl);
+  if (!url) { if (text) await safeSend(chatId, { content: text.slice(0, 2000) }); return; }
+  // Un enlace a un post de Droppit se manda como post
+  const pm = url.match(/#post-([\w-]+)$/);
+  const p = pm && state.posts.find((x) => String(x.id) === pm[1]);
+  if (p) return safeSend(chatId, { post: postSnapshot(p) });
+  const kind = guessKind(url, url === src ? tag : null);
+  if (!kind) return safeSend(chatId, { content: url });
+  try {
+    const f = await urlToFile(url, kind);
+    if (mediaKind(f)) return safeSend(chatId, { file: f });
+  } catch { /* el otro sitio no deja copiar el archivo: se manda el enlace directo */ }
+  if (url.startsWith('data:')) return toast('No se pudo enviar esa imagen.', 'error');
+  return safeSend(chatId, { mediaUrl: url, mediaType: kind });
+}
+
+// ---------- Ventanas: nuevo DM, servidor, reenviar, apodos ----------
+function openChatModal(title, html, onSubmit) {
+  $('#cm-title').textContent = title;
+  const f = $('#cm-body');
+  f.innerHTML = html;
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    const b = $('button[type="submit"]', f);
+    if (b) b.disabled = true;
+    try { if (await onSubmit(new FormData(f), f) !== false) closeChatModal(); }
+    catch (ex) { toast(ex.message || 'Algo salió mal.', 'error'); }
+    finally { if (b && b.isConnected) b.disabled = false; }
+  };
+  $('#chat-modal').hidden = false;
+  setTimeout(() => $('input[type="text"], input[type="search"], textarea', f)?.focus(), 30);
+}
+function closeChatModal() { $('#chat-modal').hidden = true; $('#cm-body').innerHTML = ''; }
+
+const pickRow = (type, name, value, icon, title, sub, search) => `<label class="pick" data-name="${esc(search.toLowerCase())}">
+  <input type="${type}" name="${name}" value="${esc(value)}">${icon}<span><b>${esc(title)}</b><small>${esc(sub)}</small></span></label>`;
+function peoplePicker(type, exclude = []) {
+  const ppl = state.profiles.filter((u) => u.id !== state.user.id && !exclude.includes(u.id))
+    .sort((a, b) => nameOf(a.id).localeCompare(nameOf(b.id), 'es'));
+  if (!ppl.length) return '<p class="muted">No hay más personas para agregar.</p>';
+  return `<input type="search" class="ms-filter" placeholder="Buscar persona" data-pick-filter aria-label="Buscar persona">
+    <div class="pick-list">${ppl.map((u) => pickRow(type, 'user', u.id, avatarHTML(u, 'sm'), nameOf(u.id), `u/${u.username}`, `${nameOf(u.id)} ${u.display_name} ${u.username}`)).join('')}</div>`;
+}
+
+function openNewDM() {
+  openChatModal('Nuevo mensaje directo', `${peoplePicker('radio')}<button type="submit" class="btn btn-primary btn-block">Abrir chat</button>`, async (fd) => {
+    const u = fd.get('user');
+    if (!u) { toast('Elige a una persona.', 'error'); return false; }
+    closeChatModal(); await startDM(u);
+  });
+}
+function openNewServer() {
+  openChatModal('Crear servidor', `<label class="field"><span>Nombre del servidor</span><input type="text" name="name" maxlength="40" placeholder="ej. Los del colegio" required></label>
+    <p class="cm-label">¿A quién invitas?</p>${peoplePicker('checkbox')}
+    <button type="submit" class="btn btn-primary btn-block">Crear servidor</button>`, async (fd) => {
+    const name = (fd.get('name') || '').trim();
+    if (!name) { toast('Ponle un nombre al servidor.', 'error'); return false; }
+    const id = await api.createServer(state.user.id, name, fd.getAll('user'));
+    await reloadChats();
+    closeChatModal(); openChat(id);
+    toast(`Servidor “${name}” creado`);
+  });
+}
+function openRenameServer() {
+  const c = chatById(state.chat.active);
+  if (!c) return;
+  openChatModal('Nombre del servidor', `<label class="field"><span>Nuevo nombre</span><input type="text" name="name" maxlength="40" value="${esc(c.name || '')}" required></label>
+    <button type="submit" class="btn btn-primary btn-block">Guardar</button>`, async (fd) => {
+    const name = (fd.get('name') || '').trim();
+    if (!name) return false;
+    await api.renameChat(c.id, name);
+    c.name = name; renderMessenger();
+    toast('Nombre cambiado');
+  });
+}
+function openNickname(userId) {
+  if (!requireLogin('Inicia sesión para ponerle apodos a tus contactos.')) return;
+  const u = profileOf(userId);
+  openChatModal('Apodo del contacto', `<p class="muted">Solo tú ves este nombre. Déjalo vacío para usar su nombre: <b>${esc(u.display_name)}</b>.</p>
+    <label class="field"><span>Apodo para u/${esc(u.username)}</span><input type="text" name="nick" maxlength="40" value="${esc(state.chat.names[userId] || '')}" placeholder="${esc(u.display_name)}"></label>
+    <button type="submit" class="btn btn-primary btn-block">Guardar</button>`, async (fd) => {
+    await chatLoading;
+    if (!state.chat.ready) throw new Error('Los mensajes aún no están activados en esta página.');
+    const nick = (fd.get('nick') || '').trim().slice(0, 40);
+    await api.setContactName(state.user.id, userId, nick || null);
+    if (nick) state.chat.names[userId] = nick; else delete state.chat.names[userId];
+    if (state.view === 'messages') renderMessenger();
+    renderProfileBanner();
+    toast(nick ? `Ahora ves a u/${u.username} como “${nick}”` : 'Apodo quitado');
+  });
+}
+function openAddMembers() {
+  const c = chatById(state.chat.active);
+  if (!c) return;
+  openChatModal(`Agregar a ${c.name}`, `${peoplePicker('checkbox', c.members)}<button type="submit" class="btn btn-primary btn-block">Agregar</button>`, async (fd) => {
+    const ids = fd.getAll('user');
+    if (!ids.length) { toast('Elige al menos a una persona.', 'error'); return false; }
+    await api.addMembers(c.id, ids);
+    await reloadChats();
+    toast(ids.length === 1 ? 'Persona agregada' : `${ids.length} personas agregadas`);
+  });
+}
+// Reenviar un post o un mensaje a uno o varios chats (o a personas sin chat todavía)
+async function openForward(payload, label) {
+  if (!requireLogin('Inicia sesión para reenviar.')) return;
+  await chatLoading;
+  if (!state.chat.ready) return toast('Los mensajes aún no están activados en esta página.', 'error');
+  const chats = sortedChats();
+  const talked = new Set(chats.filter((c) => c.kind === 'dm').map(dmOther));
+  const others = state.profiles.filter((u) => u.id !== state.user.id && !talked.has(u.id));
+  const rows = chats.map((c) => pickRow('checkbox', 'chat', c.id, chatIcon(c, 'sm'), chatTitle(c),
+    c.kind === 'dm' ? 'Mensaje directo' : `Servidor · ${c.members.length} miembros`, chatTitle(c)))
+    .concat(others.map((u) => pickRow('checkbox', 'user', u.id, avatarHTML(u, 'sm'), nameOf(u.id), `Nuevo mensaje · u/${u.username}`, `${nameOf(u.id)} ${u.username}`)));
+  openChatModal('Reenviar', `<div class="fwd-preview">${label}</div>
+    <input type="search" class="ms-filter" placeholder="Buscar chat o persona" data-pick-filter aria-label="Buscar chat o persona">
+    <div class="pick-list">${rows.join('') || '<p class="muted">Todavía no tienes chats.</p>'}</div>
+    <label class="field"><span>Agrega un mensaje (opcional)</span><textarea name="note" rows="2" maxlength="2000" placeholder="¿Qué opinas?"></textarea></label>
+    <button type="submit" class="btn btn-primary btn-block">Enviar</button>`, async (fd) => {
+    const chatIds = fd.getAll('chat'), userIds = fd.getAll('user');
+    if (!chatIds.length && !userIds.length) { toast('Elige al menos un chat o una persona.', 'error'); return false; }
+    for (const u of userIds) chatIds.push(await api.openDM(state.user.id, u));
+    if (userIds.length) await reloadChats();
+    const note = (fd.get('note') || '').trim();
+    for (const id of chatIds) await sendChat(id, { content: note || null, ...payload });
+    const one = chatById(chatIds[0]);
+    toast(chatIds.length === 1 && one ? `Enviado a ${chatTitle(one)}` : `Enviado a ${chatIds.length} chats`);
+  });
+}
+const forwardPost = (p) => openForward({ post: postSnapshot(p) }, `<b>Post:</b> ${esc(p.title || p.content || '')}`);
+function forwardMessage(m) {
+  const f = m.forwarded || {};
+  openForward({
+    forwarded: {
+      from: profileOf(m.user_id).display_name,
+      content: m.content || f.content || null,
+      media_url: m.media_url || f.media_url || null,
+      media_type: m.media_type || f.media_type || null,
+      post: m.post || f.post || null,
+    },
+  }, `<b>Mensaje de ${esc(nameOf(m.user_id))}:</b> ${esc(snippet(m).slice(0, 120))}`);
+}
+
+// Doble toque para confirmar (salir de un servidor, borrar un mensaje)
+function confirmTap(btn, label) {
+  if (btn.dataset.sure === '1') return true;
+  btn.dataset.sure = '1';
+  const old = btn.innerHTML;
+  btn.innerHTML = label; btn.classList.add('danger');
+  setTimeout(() => { if (btn.isConnected) { btn.dataset.sure = ''; btn.innerHTML = old; btn.classList.remove('danger'); } }, 3000);
+  return false;
+}
+
+function bindChat() {
+  const ms = $('#messenger');
+  ms.addEventListener('click', async (e) => {
+    const item = e.target.closest('[data-chat-id]');
+    if (item) return openChat(item.dataset.chatId);
+    const du = e.target.closest('[data-dm-user]');
+    if (du) { state.chat.filter = ''; $('#ms-filter').value = ''; return startDM(du.dataset.dmUser); }
+    const b = e.target.closest('[data-chat]');
+    if (b) {
+      const a = b.dataset.chat;
+      if (a === 'new-dm') openNewDM();
+      if (a === 'new-server') openNewServer();
+      if (a === 'back') { state.chat.active = null; renderMessenger(); }
+      if (a === 'nickname') openNickname(dmOther(chatById(state.chat.active)));
+      if (a === 'rename') openRenameServer();
+      if (a === 'add-members') openAddMembers();
+      if (a === 'unattach') setChatFile(null);
+      if (a === 'cancel-reply') { state.chat.reply = null; renderReply(); }
+      if (a === 'leave' && confirmTap(b, '¿Seguro? Toca otra vez')) {
+        const c = chatById(state.chat.active);
+        try { await api.leaveChat(c.id, state.user.id); state.chat.active = null; await reloadChats(); toast(`Saliste de ${c.name}`); }
+        catch (ex) { toast('No se pudo salir: ' + ex.message, 'error'); }
+      }
+      return;
+    }
+    const mb = e.target.closest('[data-msg]');
+    if (!mb) return;
+    const a = mb.dataset.msg;
+    if (a === 'open-post') {
+      Object.assign(state, { view: 'all', channel: null, author: null, flair: null, query: '' });
+      $('#search').value = '';
+      renderAll();
+      const el = document.getElementById('post-' + mb.dataset.pid);
+      if (el) { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); el.classList.add('fresh'); setTimeout(() => el.classList.remove('fresh'), 2500); }
+      else toast('Ese post ya no está en Droppit.');
+      return;
+    }
+    if (a === 'jump') {
+      const el = $(`.msg[data-mid="${CSS.escape(mb.dataset.ref)}"]`, ms);
+      if (el) { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 1600); }
+      return;
+    }
+    const m = (state.chat.msgs[state.chat.active] || []).find((x) => x.id === mb.closest('.msg')?.dataset.mid);
+    if (!m) return;
+    if (a === 'reply') { state.chat.reply = m.id; renderReply(); $('#ms-text').focus(); }
+    if (a === 'forward') forwardMessage(m);
+    if (a === 'delete' && confirmTap(mb, '<svg><use href="#i-trash"/></svg>')) {
+      try { await api.deleteMessage(m.id); chatLive.onMessageDeleted(m.id); }
+      catch (ex) { toast('No se pudo borrar: ' + ex.message, 'error'); }
+    }
+  });
+  $('#ms-filter').addEventListener('input', (e) => { state.chat.filter = e.target.value.trim(); renderChatList(); });
+  $('#ms-form').addEventListener('submit', onChatSubmit);
+  $('#ms-file').addEventListener('change', (e) => setChatFile(e.target.files[0]));
+  const ta = $('#ms-text');
+  ta.addEventListener('input', autosizeChat);
+  ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('#ms-form').requestSubmit(); } });
+  ta.addEventListener('paste', (e) => {
+    const f = [...(e.clipboardData?.files || [])].find((x) => mediaKind(x));
+    if (f) { e.preventDefault(); setChatFile(f); }
+  });
+
+  // Arrastrar: se puede soltar sobre el chat abierto o encima de cualquier chat de la lista
+  let depth = 0, internal = false;
+  const accepts = (e) => [...(e.dataTransfer?.types || [])].some((t) => ['Files', 'text/uri-list', 'text/html', 'text/plain'].includes(t));
+  const clearTargets = () => $$('.ms-item.drop-target', ms).forEach((x) => x.classList.remove('drop-target'));
+  const hide = () => { depth = 0; $('#ms-drop').hidden = true; ms.classList.remove('dragging'); clearTargets(); };
+  ms.addEventListener('dragstart', () => { internal = true; });
+  ms.addEventListener('dragend', () => { internal = false; });
+  ms.addEventListener('dragenter', (e) => {
+    if (!accepts(e)) return;
+    e.preventDefault(); depth++;
+    ms.classList.add('dragging');
+    $('#ms-drop').hidden = !state.chat.active || internal;
+  });
+  ms.addEventListener('dragover', (e) => {
+    if (!accepts(e)) return;
+    e.preventDefault(); e.dataTransfer.dropEffect = 'copy';
+    clearTargets();
+    e.target.closest('.ms-item[data-chat-id]')?.classList.add('drop-target');
+  });
+  ms.addEventListener('dragleave', () => { depth = Math.max(0, depth - 1); if (!depth) hide(); });
+  ms.addEventListener('drop', (e) => {
+    e.preventDefault();
+    const onItem = e.target.closest('.ms-item[data-chat-id]')?.dataset.chatId;
+    hide();
+    const target = onItem || (internal ? null : state.chat.active);
+    internal = false;
+    if (!target) return toast('Suelta encima de un chat de la lista, o abre uno primero.');
+    sendDropped(target, e.dataTransfer);
+  });
+  // Fuera del chat, soltar un archivo no debe abrirlo en la pestaña
+  document.addEventListener('dragover', (e) => { if (document.body.classList.contains('in-chat')) e.preventDefault(); });
+  document.addEventListener('drop', (e) => { if (document.body.classList.contains('in-chat') && !ms.contains(e.target)) e.preventDefault(); });
+
+  // Ventana del chat
+  const cm = $('#chat-modal');
+  cm.addEventListener('click', (e) => { if (e.target === cm || e.target.closest('[data-cm-close]')) closeChatModal(); });
+  cm.addEventListener('input', (e) => {
+    if (!e.target.matches('[data-pick-filter]')) return;
+    const q = e.target.value.trim().toLowerCase();
+    $$('.pick', cm).forEach((r) => { r.hidden = !!q && !r.dataset.name.includes(q); });
+  });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !cm.hidden) closeChatModal(); });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && state.view === 'messages' && state.chat.active) { markRead(state.chat.active); renderChatList(); }
+  });
+  // Al cargar imágenes, el chat se queda pegado abajo
+  $('#ms-msgs').addEventListener('load', (e) => {
+    const box = $('#ms-msgs');
+    if (e.target.tagName === 'IMG' && box.scrollHeight - box.scrollTop - box.clientHeight < 400) box.scrollTop = box.scrollHeight;
+  }, true);
+}
+
+// =====================================================================
 //  EVENTOS
 // =====================================================================
 function bind() {
@@ -1218,6 +2012,9 @@ function bind() {
     const p = postEl && state.posts.find((x) => String(x.id) === postEl.dataset.id);
     if (act === 'vote' && p) castVote(p, Number(a.dataset.dir));
     if (act === 'share' && p) sharePost(p);
+    if (act === 'forward' && p) forwardPost(p);
+    if (act === 'dm') startDM(a.dataset.uid);
+    if (act === 'nickname') openNickname(a.dataset.uid);
     if (act === 'listen' && p) { state.speakingId === p.id && player.playing ? player.stop() : player.start([p.id]); }
     if (act === 'delete' && p) deletePost(p, a);
     if (act === 'follow') toggleFollow(a.dataset.uid);
@@ -1254,7 +2051,8 @@ function bind() {
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { $('.lightbox')?.remove(); toggleMenu(false); } });
 
   // Refrescar los "hace X minutos"
-  setInterval(() => $$('.post time').forEach((t) => { t.textContent = timeAgo(t.getAttribute('datetime')); }), 30000);
+  setInterval(() => $$('.post time, .msg-meta time').forEach((t) => { t.textContent = timeAgo(t.getAttribute('datetime')); }), 30000);
+  bindChat();
 }
 
 // =====================================================================
