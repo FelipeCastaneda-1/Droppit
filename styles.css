@@ -469,7 +469,8 @@ code { background: var(--card-2); padding: 1px 6px; border-radius: 6px; font-siz
 /* Con el chat abierto, el centro se ensancha y se esconde la columna derecha */
 .in-chat .main > :not(#messenger) { display: none !important; }
 .in-chat .side-right { display: none; }
-.in-chat .layout { grid-template-columns: 260px minmax(0, 1100px); }
+.in-chat .side-left { max-height: calc(100vh - 110px); } /* mismo alto que el chat */
+.in-chat .layout { grid-template-columns: 260px minmax(0, 1100px); padding-bottom: 20px; } /* sin espacio vacío al fondo del chat */
 .messenger { display: grid; grid-template-columns: 270px minmax(0, 1fr); padding: 0; overflow: hidden; height: calc(100vh - 110px); min-height: 460px; }
 
 .ms-side { display: flex; flex-direction: column; gap: 4px; padding: 14px 10px; border-right: 1px solid var(--border); background: var(--card-2); overflow-y: auto; }
@@ -592,7 +593,7 @@ video.msg-media { cursor: auto; }
 @media (max-width: 1180px) { .in-chat .layout { grid-template-columns: 220px minmax(0, 1fr); } }
 @media (max-width: 820px) {
   .in-chat .layout { grid-template-columns: minmax(0, 1fr); }
-  .messenger { grid-template-columns: minmax(0, 1fr); height: calc(100vh - 150px); }
+  .messenger { grid-template-columns: minmax(0, 1fr); height: calc(100vh - 160px); }
   .messenger.has-active .ms-side { display: none; }
   .messenger:not(.has-active) .ms-main { display: none; }
   .ms-back { display: inline-grid; }
