@@ -827,10 +827,10 @@ function postHTML(p) {
         <span class="dot">·</span><time datetime="${esc(p.created_at)}" title="${esc(new Date(p.created_at).toLocaleString('es'))}">${timeAgo(p.created_at)}</time>
         ${followBtn(p.user_id)}
       </header>
-      ${p.title ? `<h2 class="post-title">${esc(p.title)}</h2>` : ''}
+      ${p.title ? `<h2 class="post-title">${linkify(p.title)}</h2>` : ''}
       ${flairOf(p.flair) ? `<button class="flair" data-act="flair" data-flair="${esc(p.flair)}" style="--flair:${flairOf(p.flair).color}" title="Ver posts con esta etiqueta">${esc(flairOf(p.flair).name)}</button>` : ''}
-      ${p.content ? `<p class="post-text">${esc(p.content)}</p>` : ''}
-      ${mediaHTML(p)}
+      ${p.content ? `<p class="post-text">${linkify(p.content)}</p>` : ''}
+      ${mediaHTML(p) || linkPreviewHTML(`${p.title || ''} ${p.content || ''}`)}
       <footer class="post-actions">
         <div class="vote ${voteClass(p)}">${voteHTML(p)}</div>
         <button class="share" data-act="share"><svg><use href="#i-share"/></svg> Compartir</button>
@@ -1407,6 +1407,36 @@ function serverIcon(c, cls = '') {
 }
 const chatIcon = (c, cls = '') => (c.kind === 'dm' ? avatarHTML(profileOf(dmOther(c)), cls) : serverIcon(c, cls));
 const linkify = (text) => esc(text).replace(/https?:\/\/[^\s<]+[^\s<.,;:!?)\]'"]/g, (u) => `<a href="${u}" target="_blank" rel="noopener noreferrer">${u}</a>`);
+
+// ---------- Vista previa del primer link de un texto (posts y mensajes) ----------
+function firstLink(text) { return (text || '').match(/https?:\/\/[^\s<]+[^\s<.,;:!?)\]'"]/)?.[0] || null; }
+function youtubeId(u) {
+  try {
+    const x = new URL(u), h = x.hostname.replace(/^www\.|^m\./, '');
+    let id = null;
+    if (h === 'youtu.be') id = x.pathname.slice(1).split('/')[0];
+    else if (h === 'youtube.com' || h === 'music.youtube.com') {
+      id = x.pathname === '/watch' ? x.searchParams.get('v') : (x.pathname.match(/^\/(shorts|embed|live)\/([\w-]+)/) || [])[2];
+    }
+    return id && /^[\w-]{6,20}$/.test(id) ? id : null;
+  } catch { return null; }
+}
+function linkPreviewHTML(text) {
+  const u = firstLink(text);
+  if (!u) return '';
+  let url; try { url = new URL(u); } catch { return ''; }
+  const href = esc(u);
+  const yt = youtubeId(u);
+  if (yt) return `<div class="link-embed yt"><iframe src="https://www.youtube-nocookie.com/embed/${yt}" title="Video de YouTube" loading="lazy" allow="accelerometer; encrypted-media; gyroscope; picture-in-picture; fullscreen" allowfullscreen></iframe></div>`;
+  const kind = guessKind(u);
+  if (kind === 'image' || kind === 'gif') return `<a class="link-embed media" href="${href}" target="_blank" rel="noopener noreferrer"><img src="${href}" alt="Imagen del link" loading="lazy" referrerpolicy="no-referrer" onerror="this.closest('.link-embed').remove()"></a>`;
+  if (kind === 'video') return `<div class="link-embed media"><video src="${href}" controls preload="metadata" playsinline></video></div>`;
+  if (kind === 'audio') return `<div class="link-embed"><audio src="${href}" controls preload="none"></audio></div>`;
+  const path = (url.pathname + url.search).replace(/\/$/, '');
+  return `<a class="link-card" href="${href}" target="_blank" rel="noopener noreferrer">
+    <svg aria-hidden="true"><use href="#i-link"/></svg>
+    <span><b>${esc(url.hostname.replace(/^www\./, ''))}</b><small>${esc(path.length > 70 ? path.slice(0, 70) + '…' : path || '/')}</small></span></a>`;
+}
 const hhmm = (iso) => new Date(iso).toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit' });
 const snippet = (m) => m.content || (m.post ? `Post: ${m.post.title || ''}` : m.forwarded ? 'Mensaje reenviado' : m.media_type ? MEDIA_LABEL[m.media_type] : '');
 // Copia de un post para reenviarlo (si luego lo borran, el mensaje sigue mostrando lo que era)
@@ -1442,7 +1472,7 @@ function postCardHTML(p) {
   return `<button type="button" class="msg-post" data-msg="open-post" data-pid="${esc(p.id)}">
     <span class="msg-post-meta">d/${esc(p.channel)} · u/${esc(p.author?.username)}</span>
     ${p.title ? `<b>${esc(p.title)}</b>` : ''}
-    ${p.content ? `<span class="msg-post-text">${esc(p.content)}</span>` : ''}
+    ${p.content ? `<span class="msg-post-text">${linkify(p.content)}</span>` : ''}
     ${visual ? `<img src="${esc(p.image_url)}" alt="" loading="lazy">` : p.image_url ? `<span class="muted">Incluye ${MEDIA_LABEL[p.media_type] || 'un archivo'}</span>` : ''}
     <span class="msg-post-cta">Ver post en Droppit →</span></button>`;
 }
@@ -1460,6 +1490,7 @@ function msgHTML(m, prev) {
       ${f ? `<div class="msg-fwd"><span class="msg-fwd-label"><svg><use href="#i-forward"/></svg> Reenviado · ${esc(f.from || 'alguien')}</span>${f.content ? `<p class="msg-text">${linkify(f.content)}</p>` : ''}${f.post ? postCardHTML(f.post) : ''}${chatMediaHTML(f.media_url, f.media_type)}</div>` : ''}
       ${m.post ? postCardHTML(m.post) : ''}
       ${chatMediaHTML(m.media_url, m.media_type)}
+      ${m.media_url ? '' : linkPreviewHTML(m.content)}
     </div>
     <div class="msg-tools">
       <button type="button" data-msg="reply" title="Responder" aria-label="Responder"><svg><use href="#i-reply"/></svg></button>
