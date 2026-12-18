@@ -293,6 +293,15 @@ async function createSupabaseBackend(cfg) {
         stop() { sb.removeChannel(ch); },
       };
     },
+    // "Está escribiendo…": avisos en vivo que no se guardan en la base de datos
+    typing(onTyping) {
+      const ch = sb.channel('droppit-typing', { config: { broadcast: { self: false } } });
+      ch.on('broadcast', { event: 'typing' }, ({ payload }) => payload && onTyping(payload)).subscribe();
+      return {
+        send(p) { ch.send({ type: 'broadcast', event: 'typing', payload: p }); },
+        stop() { sb.removeChannel(ch); },
+      };
+    },
   });
 }
 
@@ -586,6 +595,12 @@ function createDemoBackend() {
         set(id) { if (me && me !== id) bye(); me = id; beat(); },
         stop() { bye(); clearInterval(iv); removeEventListener('pagehide', bye); pc?.close(); },
       };
+    },
+    // "Está escribiendo…" en modo demo: entre pestañas del mismo navegador
+    typing(onTyping) {
+      const tc = 'BroadcastChannel' in window ? new BroadcastChannel('droppit-typing') : null;
+      if (tc) tc.onmessage = ({ data }) => data && onTyping(data);
+      return { send(p) { tc?.postMessage(p); }, stop() { tc?.close(); } };
     },
   };
 
@@ -1534,7 +1549,7 @@ function renderReply() {
 }
 
 function renderMessenger() {
-  renderChatList(); renderChatHead(); renderMessages(); renderReply();
+  renderChatList(); renderChatHead(); renderMessages(); renderReply(); renderTyping();
   $('#messenger').classList.toggle('has-active', !!chatById(state.chat.active));
 }
 
@@ -1561,6 +1576,7 @@ function startChat() {
         chats.forEach((c) => { if (!r[c.id]) { r[c.id] = c.last_message_at; changed = true; } });
         if (changed) LS.setItem(READ_KEY, JSON.stringify(r));
         chatUnsub = api.subscribeChat(chatLive);
+        startTyping();
       }
     } catch (e) {
       console.error(e);
@@ -1571,7 +1587,53 @@ function startChat() {
     renderProfileBanner();
   })();
 }
+// ---------- "Fulano está escribiendo…" ----------
+// typers: { chatId: { userId: momento en que deja de mostrarse } }
+const typers = {};
+let typingLink = null, typingTimer = null, lastTypingSent = 0;
+function startTyping() {
+  typingLink?.stop(); typingLink = null;
+  if (!api.typing || !state.user) return;
+  try { typingLink = api.typing(onTypingSignal); } catch (e) { console.warn('No se pudo activar "escribiendo"', e); }
+}
+function onTypingSignal({ chat_id: chatId, user_id: userId, stop }) {
+  const c = chatById(chatId);
+  if (!c || !userId || userId === state.user?.id || !c.members.includes(userId)) return; // solo miembros de mis chats
+  const t = (typers[chatId] ||= {});
+  if (stop) delete t[userId]; else t[userId] = Date.now() + 5000;
+  renderTyping();
+}
+function clearTyper(chatId, userId) { if (typers[chatId]?.[userId]) { delete typers[chatId][userId]; renderTyping(); } }
+function typingIn(chatId) {
+  const t = typers[chatId] || {}, now = Date.now();
+  for (const [id, until] of Object.entries(t)) if (until < now) delete t[id];
+  return Object.keys(t);
+}
+function renderTyping() {
+  clearTimeout(typingTimer);
+  const el = $('#ms-typing');
+  const ids = state.view === 'messages' && state.chat.active ? typingIn(state.chat.active) : [];
+  const who = ids.map((id) => `<b>u/${esc(profileOf(id).username)}</b>`);
+  el.innerHTML = !ids.length ? ''
+    : `<span class="typing-dots" aria-hidden="true"><i></i><i></i><i></i></span> ${
+      ids.length === 1 ? `${who[0]} está escribiendo`
+      : ids.length === 2 ? `${who[0]} y ${who[1]} están escribiendo`
+      : `${who[0]}, ${who[1]} y ${ids.length - 2} más están escribiendo`}`;
+  el.classList.toggle('on', ids.length > 0);
+  // Se vuelve a revisar para quitar a quien dejó de escribir
+  if (Object.values(typers).some((t) => Object.keys(t).length)) typingTimer = setTimeout(renderTyping, 1000);
+}
+function sendTyping(stop = false) {
+  const chatId = state.chat.active;
+  if (!typingLink || !chatId || !state.user) return;
+  const now = Date.now();
+  if (!stop && now - lastTypingSent < 2500) return; // como mucho un aviso cada 2,5 s
+  lastTypingSent = stop ? 0 : now;
+  typingLink.send({ chat_id: chatId, user_id: state.user.id, stop });
+}
+
 function stopChat() {
+  typingLink?.stop(); typingLink = null;
   chatUnsub?.(); chatUnsub = null;
   Object.assign(state.chat, { ready: null, error: null, chats: [], names: {}, active: null, msgs: {}, unread: {}, reply: null });
   setChatFile(null);
@@ -1586,6 +1648,7 @@ async function reloadChats() {
 let reloadTimer = null;
 const chatLive = {
   onMessage(m) {
+    clearTyper(m.chat_id, m.user_id); // si ya mandó el mensaje, deja de estar "escribiendo"
     const list = state.chat.msgs[m.chat_id];
     if (list && !list.some((x) => x.id === m.id)) list.push(m);
     const c = chatById(m.chat_id);
@@ -1676,6 +1739,7 @@ async function onChatSubmit(e) {
   const content = ta.value.trim();
   const file = state.chat.file;
   if (!content && !file) return;
+  sendTyping(true); // ya no está escribiendo: lo mandó
   const replyTo = state.chat.reply;
   const btn = $('#ms-send');
   btn.disabled = true;
@@ -1952,7 +2016,7 @@ function bindChat() {
   $('#ms-form').addEventListener('submit', onChatSubmit);
   $('#ms-file').addEventListener('change', (e) => setChatFile(e.target.files[0]));
   const ta = $('#ms-text');
-  ta.addEventListener('input', autosizeChat);
+  ta.addEventListener('input', () => { autosizeChat(); sendTyping(!ta.value.trim()); });
   ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('#ms-form').requestSubmit(); } });
   ta.addEventListener('paste', (e) => {
     const f = [...(e.clipboardData?.files || [])].find((x) => mediaKind(x));
