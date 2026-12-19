@@ -1,7 +1,7 @@
 // Droppit · service worker: permite instalar la página como app.
 // Siempre intenta traer lo más nuevo de internet; si no hay conexión, usa la última copia guardada.
-const CACHE = 'droppit-v1';
-const SHELL = ['/', '/styles.css', '/app.js', '/config.js', '/logo.svg', '/manifest.webmanifest', '/icons/icon-192.png'];
+const CACHE = 'droppit-v2';
+const SHELL = ['/', '/styles.css', '/app.js', '/idioma.js', '/config.js', '/logo.svg', '/manifest.webmanifest', '/icons/icon-192.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).catch(() => {}));
