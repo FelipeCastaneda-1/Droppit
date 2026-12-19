@@ -813,3 +813,33 @@ body.dragging-file[data-drop-to="comment"]::after { content: 'Suelta para adjunt
 .join-comm.joined:hover { border-color: #ef4444; color: #ef4444; }
 .join-comm.joined:hover::after { content: ''; }
 #community-banner .actions { display: flex; align-items: center; gap: 8px; }
+
+/* ===== Celular: la página no se estira ni se desliza de lado ===== */
+html { -webkit-text-size-adjust: 100%; overflow-x: clip; }
+body { overflow-x: clip; overscroll-behavior-x: none; touch-action: manipulation; }
+.layout, .main { min-width: 0; }
+@media (max-width: 820px) {
+  .composer-bar { flex-wrap: wrap; row-gap: 8px; }
+  .composer-bar select { flex: 1 1 38%; min-width: 0; }
+  .composer-bar .char-count { margin-left: auto; }
+  input, textarea, select { font-size: 16px !important; } /* en iPhone, así no hace zoom al escribir */
+  .main > *, .feed, .post, .card { max-width: 100%; }
+}
+/* Instalar app */
+.install-top svg { width: 20px; height: 20px; }
+.ih-modal { position: fixed; inset: 0; z-index: 120; background: rgba(10, 12, 20, .55); display: grid; place-items: center; padding: 16px; }
+.ih-card { background: var(--card); color: var(--text); border-radius: 20px; padding: 22px 20px; width: min(380px, 100%); text-align: center; box-shadow: 0 20px 50px rgba(0,0,0,.3); }
+.ih-icon { width: 68px; height: 68px; border-radius: 18px; display: block; margin: 0 auto 8px; }
+.ih-card h2 { margin: 4px 0 6px; font-size: 20px; }
+.ih-sub { color: var(--muted); font-size: 14px; margin: 0 0 12px; }
+.ih-steps { text-align: left; margin: 0 0 16px; padding: 12px 14px 12px 32px; background: var(--card-2); border-radius: 14px; font-size: 14.5px; line-height: 1.45; }
+.ih-steps li + li { margin-top: 6px; }
+
+/* Barra de arriba en celular: todo cabe; Personalizar sigue en el menú de tu foto */
+@media (max-width: 520px) {
+  .topbar { gap: 6px; padding-left: 12px; padding-right: 10px; }
+  .topbar-right { gap: 2px; min-width: 0; }
+  .topbar-right .icon-btn { width: 36px; height: 36px; }
+  #customize-btn, .topbar .live { display: none; }
+  .mode-badge { font-size: 10px; padding: 2px 6px; }
+}
