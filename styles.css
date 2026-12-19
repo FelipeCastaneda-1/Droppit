@@ -744,3 +744,39 @@ video.msg-media { cursor: auto; }
 /* ============ Instalar ============ */
 .install-card p { margin: 0 0 10px; font-size: 13.5px; }
 .legal-links { margin: 0 0 4px; }
+
+/* ===== Barra estilo Reddit: la palabra sola, en minúscula ===== */
+.topbar .brand-word { font-size: 27px; font-weight: 800; letter-spacing: -.045em; text-transform: lowercase; text-decoration: none; color: var(--accent); background: var(--grad); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; }
+.search { border-color: transparent; padding-left: 8px; }
+.search:focus-within { background: var(--card); border-color: var(--border); }
+.search-logo { width: 26px; height: 26px; border-radius: 50%; flex: none; }
+@media (max-width: 820px) { .topbar .brand-word { font-size: 23px; } }
+
+/* Menú de idiomas */
+.lang-wrap { position: relative; }
+.lang-menu { right: 0; left: auto; width: 180px; }
+.lang-item { display: flex; align-items: center; justify-content: space-between; }
+.lang-item svg { width: 16px; height: 16px; color: var(--accent); visibility: hidden; }
+.lang-item.on { color: var(--accent); }
+.lang-item.on svg { visibility: visible; }
+
+/* Comentarios con imagen, GIF, video o MP3 */
+.c-form-bar { align-items: center; }
+.c-attach { margin-right: auto; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+.c-attach svg { width: 16px; height: 16px; }
+@media (max-width: 520px) { .c-attach span { display: none; } }
+.c-preview { position: relative; align-self: flex-start; max-width: 320px; }
+.c-preview .msg-media, .c-preview video { max-width: 320px; max-height: 240px; border-radius: 12px; display: block; }
+.c-rm { position: absolute; top: 6px; right: 6px; width: 26px; height: 26px; border-radius: 50%; border: 0; background: rgba(0,0,0,.65); color: #fff; font-size: 17px; line-height: 1; cursor: pointer; }
+.c-body .msg-media-wrap, .c-body > video, .c-body > audio { margin: 4px 0 6px; }
+.c-body .msg-media { max-width: min(100%, 360px); max-height: 300px; border-radius: 12px; }
+
+/* Arrastrar archivos: la zona se ilumina y aparece un aviso */
+#composer.drop-on, .c-form.drop-on { outline: 2.5px dashed var(--accent); outline-offset: 4px; border-radius: 14px; }
+body.dragging-file[data-drop-to]:not([data-drop-to=""])::after {
+  content: 'Suelta para adjuntar al post'; position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 90;
+  background: var(--accent); color: #fff; font-weight: 800; padding: 12px 22px; border-radius: 99px; box-shadow: 0 10px 30px rgba(0,0,0,.25); pointer-events: none;
+}
+body.dragging-file[data-drop-to="comment"]::after { content: 'Suelta para adjuntar al comentario'; }
+:root[lang="en"] body.dragging-file[data-drop-to="post"]::after { content: 'Drop to attach to the post'; }
+:root[lang="en"] body.dragging-file[data-drop-to="comment"]::after { content: 'Drop to attach to the comment'; }

@@ -82,15 +82,18 @@ const randColor = () => COLORS[Math.floor(Math.random() * COLORS.length)];
 const USERNAME_RE = /^[a-z0-9_.]{3,20}$/;
 
 const rtf = new Intl.RelativeTimeFormat('es', { numeric: 'auto' });
+const rtfEN = new Intl.RelativeTimeFormat('en', { numeric: 'auto' });
+// Idioma elegido en el menú de idiomas (página y lector en voz alta)
+const uiEN = () => document.documentElement.lang === 'en';
 function timeAgo(iso) {
   const s = (new Date(iso) - Date.now()) / 1000;
   const abs = Math.abs(s);
-  if (abs < 45) return 'justo ahora';
+  if (abs < 45) return uiEN() ? 'just now' : 'justo ahora';
   let unit = 'minute', div = 60;
   for (const [u, v] of [['minute', 60], ['hour', 3600], ['day', 86400], ['week', 604800], ['month', 2592000], ['year', 31536000]]) {
     if (abs >= v) { unit = u; div = v; }
   }
-  return rtf.format(Math.round(s / div), unit);
+  return (uiEN() ? rtfEN : rtf).format(Math.round(s / div), unit);
 }
 
 async function resizeImage(file, max = 1280, quality = 0.85) {
@@ -401,7 +404,7 @@ function createSupabaseChat(sb, token) {
 function createSupabaseExtras(sb, token) {
   const fail = (error) => { if (error) throw error; };
   const missing = (e) => !!e && (['42P01', 'PGRST205', 'PGRST202', 'PGRST200'].includes(e.code) || /does not exist|schema cache/i.test(e.message || ''));
-  const COMMENT = 'id, post_id, user_id, parent_id, content, created_at, edited_at';
+  const COMMENT = 'id, post_id, user_id, parent_id, content, media_url, media_type, created_at, edited_at';
   return {
     async extrasReady() {
       // notifications solo existe si ya se ejecutó supabase/extras.sql (comments ya existía de antes)
@@ -420,8 +423,19 @@ function createSupabaseExtras(sb, token) {
       const { data, error } = await sb.from('comments').select(COMMENT).eq('post_id', postId).order('created_at').limit(500);
       fail(error); return data;
     },
-    async addComment({ postId, parentId, content, user }) {
-      const { data, error } = await sb.from('comments').insert({ post_id: postId, parent_id: parentId || null, content, user_id: user.id }).select(COMMENT).single();
+    async addComment({ postId, parentId, content, user, file }) {
+      let media_url = null, media_type = null;
+      if (file) {
+        media_type = mediaKind(file);
+        const blob = media_type === 'image' ? await resizeImage(file) : file;
+        const ext = media_type === 'image' ? 'jpg' : media_type === 'gif' ? 'gif'
+          : ((file.name || '').split('.').pop() || (media_type === 'audio' ? 'mp3' : 'mp4')).toLowerCase();
+        const path = `${user.id}/comments/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+        const type = blob.type || { gif: 'image/gif', audio: 'audio/mpeg', video: 'video/mp4' }[media_type] || 'image/jpeg';
+        fail((await sb.storage.from('post-images').upload(path, blob, { contentType: type })).error);
+        media_url = sb.storage.from('post-images').getPublicUrl(path).data.publicUrl;
+      }
+      const { data, error } = await sb.from('comments').insert({ post_id: postId, parent_id: parentId || null, content: content || null, media_url, media_type, user_id: user.id }).select(COMMENT).single();
       fail(error); return data;
     },
     async editComment(id, content) {
@@ -729,9 +743,11 @@ function createDemoBackend() {
     async extrasReady() { return true; },
     async commentCounts() { const out = {}; xdb().comments.forEach((c) => { out[c.post_id] = (out[c.post_id] || 0) + 1; }); return out; },
     async listComments(postId) { return xdb().comments.filter((c) => String(c.post_id) === String(postId)).sort((a, b) => new Date(a.created_at) - new Date(b.created_at)); },
-    async addComment({ postId, parentId, content, user }) {
+    async addComment({ postId, parentId, content, user, file }) {
+      let media_url = null, media_type = null;
+      if (file) { media_type = mediaKind(file); media_url = await blobToDataURL(media_type === 'image' ? await resizeImage(file, 900, 0.72) : file); }
       const db = xdb();
-      const c = { id: uid(), post_id: postId, user_id: user.id, parent_id: parentId || null, content, created_at: new Date().toISOString(), edited_at: null };
+      const c = { id: uid(), post_id: postId, user_id: user.id, parent_id: parentId || null, content: content || null, media_url, media_type, created_at: new Date().toISOString(), edited_at: null };
       db.comments.push(c);
       const post = db.posts.find((p) => p.id === postId);
       const parent = parentId && db.comments.find((x) => x.id === parentId);
@@ -864,6 +880,7 @@ const TTS_OK = 'speechSynthesis' in window;
 let speakToken = 0;
 function pickVoice() {
   const v = TTS_OK ? speechSynthesis.getVoices() : [];
+  if (uiEN()) return v.find((x) => /^en[-_](US|GB)/i.test(x.lang)) || v.find((x) => /^en/i.test(x.lang)) || null;
   return v.find((x) => /^es[-_](CO|419|MX|US)/i.test(x.lang)) || v.find((x) => /^es/i.test(x.lang)) || null;
 }
 if (TTS_OK) { speechSynthesis.getVoices(); speechSynthesis.onvoiceschanged = () => {}; }
@@ -894,7 +911,7 @@ function speak(text, rate, onDone) {
     if (tok !== speakToken) return;
     if (i >= chunks.length) return onDone?.();
     const u = new SpeechSynthesisUtterance(chunks[i++]);
-    u.lang = voice?.lang || 'es-ES';
+    u.lang = voice?.lang || (uiEN() ? 'en-US' : 'es-ES');
     if (voice) u.voice = voice;
     u.rate = rate;
     u.onend = next;
@@ -1617,7 +1634,7 @@ function setupDictation() {
   btn.addEventListener('click', () => {
     if (rec) { rec.stop(); return; }
     rec = new SR();
-    rec.lang = 'es-CO'; rec.interimResults = false; rec.continuous = true;
+    rec.lang = uiEN() ? 'en-US' : 'es-CO'; rec.interimResults = false; rec.continuous = true;
     const ta = $('#post-text');
     rec.onresult = (ev) => {
       for (let i = ev.resultIndex; i < ev.results.length; i++) {
@@ -2609,12 +2626,30 @@ async function loadComments(postId) {
     if (el) { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 1800); }
   }
 }
+// Archivo adjunto de cada formulario de comentario (se conserva aunque la lista se vuelva a dibujar)
+const cFiles = new Map();
+function setCommentFile(key, file, redraw = true) {
+  const old = cFiles.get(key);
+  if (old) URL.revokeObjectURL(old.url);
+  cFiles.delete(key);
+  if (file) {
+    const kind = mediaKind(file);
+    if (!kind) { toast('Solo se pueden adjuntar imágenes, GIF, video o MP3.', 'error'); return; }
+    if (file.size > MAX_MB * 1024 * 1024) { toast(`El archivo pesa más de ${MAX_MB} MB.`, 'error'); return; }
+    cFiles.set(key, { file, kind, url: URL.createObjectURL(file) });
+  }
+  if (redraw) renderComments();
+}
 function commentFormHTML(kind, value = '', target = '') {
   const ph = { new: 'Escribe un comentario…', reply: 'Escribe tu respuesta…', edit: '' }[kind];
   const label = { new: 'Comentar', reply: 'Responder', edit: 'Guardar' }[kind];
-  return `<form class="c-form" data-cform="${kind}" data-target="${esc(target)}">
-    <textarea name="text" rows="2" maxlength="2000" placeholder="${ph}" required>${esc(value)}</textarea>
-    <div class="c-form-bar">${kind === 'new' ? '' : '<button type="button" class="btn btn-ghost btn-sm" data-cact="cancel">Cancelar</button>'}<button type="submit" class="btn btn-primary btn-sm">${label}</button></div>
+  const key = `${kind}:${target}`;
+  const file = kind === 'edit' ? null : cFiles.get(key);
+  const attach = kind === 'edit' ? '' : `<label class="btn btn-ghost btn-sm c-attach" title="Adjuntar imagen, GIF, video o MP3"><svg><use href="#i-image"/></svg> <span>Imagen, GIF, video o MP3</span><input type="file" class="c-file" accept="image/*,video/mp4,video/webm,video/quicktime,audio/mpeg,audio/mp3,.mp3,.mp4" hidden></label>`;
+  return `<form class="c-form" data-cform="${kind}" data-target="${esc(target)}" data-ckey="${esc(key)}">
+    <textarea name="text" rows="2" maxlength="2000" placeholder="${ph}${kind === 'edit' ? '' : ' (también puedes arrastrar o pegar una imagen)'}">${esc(value)}</textarea>
+    ${file ? `<div class="c-preview">${chatMediaHTML(file.url, file.kind)}<button type="button" class="c-rm" data-cact="rm-file" aria-label="Quitar archivo">×</button></div>` : ''}
+    <div class="c-form-bar">${attach}${kind === 'new' ? '' : '<button type="button" class="btn btn-ghost btn-sm" data-cact="cancel">Cancelar</button>'}<button type="submit" class="btn btn-primary btn-sm">${label}</button></div>
   </form>`;
 }
 function commentHTML(c, p, depth) {
@@ -2633,7 +2668,7 @@ function commentHTML(c, p, depth) {
       <div class="c-meta"><button type="button" class="by" data-act="author" data-uid="${esc(c.user_id)}">${esc(nameOf(c.user_id))}</button>
         <small>u/${esc(u.username)}</small>${c.user_id === p.user_id ? '<span class="op-tag">autor</span>' : ''}
         <time datetime="${esc(c.created_at)}" title="${esc(new Date(c.created_at).toLocaleString('es'))}">${timeAgo(c.created_at)}</time>${c.edited_at ? '<small class="edited">(editado)</small>' : ''}</div>
-      ${editing ? commentFormHTML('edit', c.content, c.id) : `<p class="c-text">${linkify(c.content)}</p>`}
+      ${editing ? commentFormHTML('edit', c.content, c.id) : `${c.content ? `<p class="c-text">${linkify(c.content)}</p>` : ''}${chatMediaHTML(c.media_url, c.media_type)}`}
       ${tools}
       ${xs.replyTo === c.id ? commentFormHTML('reply', '', c.id) : ''}
     </div>
@@ -2664,15 +2699,17 @@ async function onCommentSubmit(f) {
   const p = currentPost();
   if (!p || !requireLogin('Inicia sesión para comentar.') || !needExtras()) return;
   const text = f.elements.text.value.trim();
-  if (!text) return;
   const kind = f.dataset.cform, target = f.dataset.target;
+  const cf = kind === 'edit' ? null : cFiles.get(f.dataset.ckey);
+  if (!text && !cf) return;
   const btn = $('button[type="submit"]', f);
   btn.disabled = true;
   try {
     const c = kind === 'edit'
       ? await api.editComment(target, text)
-      : await api.addComment({ postId: p.id, parentId: kind === 'reply' ? target : null, content: text, user: state.user });
+      : await api.addComment({ postId: p.id, parentId: kind === 'reply' ? target : null, content: text, user: state.user, file: cf?.file });
     f.elements.text.value = '';
+    if (cf) setCommentFile(f.dataset.ckey, null, false);
     if (kind === 'edit') xs.editComment = null;
     if (kind === 'reply') xs.replyTo = null;
     extrasLive.onComment(c, kind !== 'edit');
@@ -2691,7 +2728,8 @@ async function onCommentAction(b) {
   const p = currentPost();
   const cid = b.closest('.comment')?.dataset.cid;
   const c = p && (xs.comments[String(p.id)] || []).find((x) => x.id === cid);
-  if (a === 'cancel') { xs.replyTo = null; xs.editComment = null; renderComments(); return; }
+  if (a === 'rm-file') { setCommentFile(b.closest('.c-form').dataset.ckey, null); return; }
+  if (a === 'cancel') { const k = b.closest('.c-form')?.dataset.ckey; if (k && cFiles.has(k)) setCommentFile(k, null, false); xs.replyTo = null; xs.editComment = null; renderComments(); return; }
   if (!c) return;
   if (a === 'reply') { xs.replyTo = c.id; xs.editComment = null; renderComments(); $(`.c-form[data-cform="reply"] textarea`)?.focus(); }
   if (a === 'edit') { xs.editComment = c.id; xs.replyTo = null; renderComments(); $(`.c-form[data-cform="edit"] textarea`)?.focus(); }
@@ -3012,6 +3050,18 @@ function bindExtras() {
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && e.target.closest?.('.c-form, .post-edit')) { e.preventDefault(); e.target.closest('form').requestSubmit(); }
   });
+  // Adjuntar imagen, GIF, video o MP3 a un comentario: botón o pegar
+  document.addEventListener('change', (e) => {
+    if (!e.target.matches?.('.c-file')) return;
+    const f = e.target.files[0];
+    if (f) setCommentFile(e.target.closest('.c-form').dataset.ckey, f);
+  });
+  document.addEventListener('paste', (e) => {
+    const form = e.target.closest?.('.c-form');
+    if (!form || form.dataset.cform === 'edit') return;
+    const f = [...(e.clipboardData?.files || [])].find((x) => mediaKind(x));
+    if (f) { e.preventDefault(); setCommentFile(form.dataset.ckey, f); }
+  });
   document.addEventListener('click', (e) => {
     const b = e.target.closest('[data-cact]');
     if (b) onCommentAction(b);
@@ -3165,5 +3215,7 @@ async function init() {
   try { state.user = await api.currentUser(); } catch (e) { console.error(e); toast('No se pudo cargar tu perfil: ' + e.message, 'error'); }
   enterApp(); // el feed se ve siempre; sin sesión, en modo invitado
 }
+// Lo que usa idioma.js (idioma y arrastrar archivos)
+window.DroppitInner = { $, $$, state, toast, mediaKind, guessKind, urlToFile, setFile, setCommentFile, stopSpeech, renderAll };
 init();
 })();
