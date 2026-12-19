@@ -486,6 +486,17 @@ function createSupabaseExtras(sb, token) {
       if (error?.code === '23505') throw new Error('Ya existe una comunidad con ese nombre.');
       fail(error); return data;
     },
+    // Miembros de cada comunidad (tabla community_members)
+    async listMembers() {
+      const { data, error } = await sb.from('community_members').select('community_id, user_id').limit(20000);
+      if (missing(error)) return [];
+      fail(error); return data;
+    },
+    async joinCommunity(id, user) {
+      const { error } = await sb.from('community_members').insert({ community_id: id, user_id: user.id });
+      if (error && error.code !== '23505') throw error;
+    },
+    async leaveCommunity(id, user) { fail((await sb.from('community_members').delete().match({ community_id: id, user_id: user.id })).error); },
     subscribeExtras(me, h) {
       token().then((t) => t && sb.realtime.setAuth(t)).catch(() => {});
       let ch = sb.channel('droppit-extras')
@@ -494,7 +505,9 @@ function createSupabaseExtras(sb, token) {
         .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'comments' }, ({ old }) => h.onCommentDeleted(old.id))
         .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'message_reactions' }, ({ new: r }) => h.onReaction(r, true))
         .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'message_reactions' }, ({ old }) => h.onReaction(old, false))
-        .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'communities' }, ({ new: c }) => h.onCommunity(c));
+        .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'communities' }, ({ new: c }) => h.onCommunity(c))
+        .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'community_members' }, ({ new: m }) => h.onMember(m, true))
+        .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'community_members' }, ({ old }) => h.onMember(old, false));
       if (me) ch = ch.on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications', filter: `user_id=eq.${me}` }, ({ new: n }) => h.onNotification(n));
       ch.subscribe();
       return () => sb.removeChannel(ch);
@@ -543,6 +556,7 @@ function createDemoBackend() {
     if (evt.type === 'notif') { const n = (db.notifications || []).find((x) => x.id === evt.id); if (n && n.user_id === extrasMe) extrasHandlers.onNotification(n); }
     if (evt.type === 'reaction') extrasHandlers.onReaction(evt.r, evt.on);
     if (evt.type === 'community') { const c = (db.communities || []).find((x) => x.id === evt.id); if (c) extrasHandlers.onCommunity(c); }
+    if (evt.type === 'member') extrasHandlers.onMember(evt.m, evt.on);
   }
   // Crea una notificación (si no hay bloqueo entre los dos) y devuelve su id
   function notify(db, to, from, kind, postId = null, commentId = null) {
@@ -800,6 +814,17 @@ function createDemoBackend() {
       db.communities.push(c); save(db); emit({ type: 'community', id });
       return c;
     },
+    async listMembers() { return xdb().members; },
+    async joinCommunity(id, user) {
+      const db = xdb();
+      if (!db.members.some((m) => m.community_id === id && m.user_id === user.id)) { db.members.push({ community_id: id, user_id: user.id }); save(db); }
+      emit({ type: 'member', m: { community_id: id, user_id: user.id }, on: true });
+    },
+    async leaveCommunity(id, user) {
+      const db = xdb();
+      db.members = db.members.filter((m) => !(m.community_id === id && m.user_id === user.id)); save(db);
+      emit({ type: 'member', m: { community_id: id, user_id: user.id }, on: false });
+    },
     subscribeExtras(me, h) { extrasHandlers = h; extrasMe = me; return () => { extrasHandlers = null; }; },
 
     // Presencia en modo demo: cada pestaña avisa a las demás que sigue abierta
@@ -848,7 +873,7 @@ function createDemoBackend() {
       db.comments = [c1, c2, c3];
     }
     const fresh = !db.notifications;
-    db.notifications ||= []; db.blocks ||= []; db.reports ||= []; db.reactions ||= []; db.communities ||= [];
+    db.notifications ||= []; db.blocks ||= []; db.reports ||= []; db.reactions ||= []; db.communities ||= []; db.members ||= [];
     if (fresh) save(db); // los comentarios de ejemplo deben quedar guardados con su id
     return db;
   }
@@ -1024,7 +1049,28 @@ const state = {
 const xs = {
   ready: null, counts: {}, comments: {}, replyTo: null, editComment: null, focusComment: null,
   blocked: new Set(), notifs: [], reactions: {}, editingPost: null,
+  members: {}, // id de comunidad → Set con los usuarios que se unieron
 };
+// ---------- Unirse a comunidades ----------
+const membersOf = (id) => (xs.members[id] ||= new Set());
+const isMember = (id) => !!state.user && membersOf(id).has(state.user.id);
+const memberCount = (id) => membersOf(id).size;
+const membersLabel = (n) => `${n} miembro${n === 1 ? '' : 's'}`;
+function setMember(id, uid, on) { if (on) membersOf(id).add(uid); else membersOf(id).delete(uid); }
+async function toggleJoin(id, btn) {
+  if (!requireLogin('Inicia sesión para unirte a comunidades.')) return;
+  if (!needExtras()) return;
+  const on = !isMember(id);
+  setMember(id, state.user.id, on); renderNav(); renderCommunityBanner();
+  if (btn?.isConnected) btn.disabled = true;
+  try {
+    await (on ? api.joinCommunity(id, state.user) : api.leaveCommunity(id, state.user));
+    toast(on ? `Te uniste a d/${id}` : `Saliste de d/${id}`);
+  } catch (e) {
+    setMember(id, state.user.id, !on); renderNav(); renderCommunityBanner();
+    toast('No se pudo cambiar: ' + e.message, 'error');
+  }
+}
 let unsubscribe = null;
 
 // Puntaje = votos arriba − votos abajo
@@ -1126,6 +1172,11 @@ function renderNav() {
   const counts = {};
   state.posts.forEach((p) => { counts[p.channel] = (counts[p.channel] || 0) + 1; });
   $('#channel-list').innerHTML = CHANNELS.map((c) =>
+    `<button class="nav-item ${state.channel === c.id ? 'active' : ''}" data-channel="${c.id}"><span>d/${c.id}</span><em class="count">${counts[c.id] || ''}</em></button>`).join('');
+  // Mis comunidades: las que te uniste, arriba de todas
+  const mine = state.user ? CHANNELS.filter((c) => isMember(c.id)) : [];
+  $('#my-communities').hidden = !mine.length;
+  $('#my-channel-list').innerHTML = mine.map((c) =>
     `<button class="nav-item ${state.channel === c.id ? 'active' : ''}" data-channel="${c.id}"><span>d/${c.id}</span><em class="count">${counts[c.id] || ''}</em></button>`).join('');
   $$('.seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.sort === state.sort));
   if (state.channel && CHANNELS.some((c) => c.id === state.channel)) $('#post-channel').value = state.channel;
@@ -2541,9 +2592,11 @@ async function startExtras() {
     xs.ready = await api.extrasReady();
     if (xs.ready) {
       const me = state.user?.id;
-      const [counts, communities, blocked, notifs] = await Promise.all([
-        api.commentCounts(), api.listCommunities(), me ? api.listBlocks(me) : [], me ? api.listNotifications(me) : []]);
+      const [counts, communities, blocked, notifs, members] = await Promise.all([
+        api.commentCounts(), api.listCommunities(), me ? api.listBlocks(me) : [], me ? api.listNotifications(me) : [],
+        api.listMembers ? api.listMembers().catch(() => []) : []]);
       xs.counts = counts; xs.blocked = new Set(blocked); xs.notifs = notifs;
+      xs.members = {}; members.forEach((m) => setMember(m.community_id, m.user_id, true));
       addCommunities(communities);
       extrasUnsub = api.subscribeExtras(me, extrasLive);
     }
@@ -2945,6 +2998,79 @@ function addCommunities(list) {
   });
   renderChannelSelect();
 }
+// ---------- Buscador: mientras escribes aparecen los foros (como d/anime) ----------
+// Enter o "Buscar posts" filtra las publicaciones; tocar un foro lo abre.
+const SUGGEST_COLORS = ['#2f7bff', '#16a34a', '#e11d74', '#ea580c', '#7c3aed', '#0891b2', '#dc2626', '#ca8a04'];
+function suggestColor(id) { let h = 0; for (const ch of id) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return SUGGEST_COLORS[h % SUGGEST_COLORS.length]; }
+const fold = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+function matchForums(q) {
+  const t = fold(q).replace(/^d\//, '').trim();
+  if (!t) return [];
+  const scored = [];
+  CHANNELS.forEach((c) => {
+    const id = fold(c.id), name = fold(c.name), desc = fold(c.description);
+    const s = id.startsWith(t) ? 0 : name.startsWith(t) ? 1 : id.includes(t) || name.includes(t) ? 2 : desc.includes(t) ? 3 : -1;
+    if (s >= 0) scored.push([s, c]);
+  });
+  return scored.sort((a, b) => a[0] - b[0] || a[1].id.localeCompare(b[1].id)).slice(0, 8).map((x) => x[1]);
+}
+function forumLine(c) {
+  const posts = state.posts.filter((p) => p.channel === c.id);
+  const last = posts.slice().sort((a, b) => new Date(b.created_at) - new Date(a.created_at))[0];
+  if (last?.title) return `${membersLabel(memberCount(c.id))} · ${last.title}`;
+  const members = membersLabel(memberCount(c.id));
+  if (c.description) return `${members} · ${c.description}`;
+  return `${members} · ${posts.length} post${posts.length === 1 ? '' : 's'}`;
+}
+function setupSearchSuggest() {
+  const input = $('#search');
+  const box = document.createElement('div');
+  box.id = 'search-suggest'; box.className = 'search-suggest'; box.hidden = true; box.setAttribute('role', 'listbox');
+  input.closest('.search').appendChild(box);
+  input.setAttribute('autocomplete', 'off');
+  let sel = -1;
+  const items = () => $$('.sg-item', box);
+  const close = () => { box.hidden = true; sel = -1; };
+  const searchPosts = (q) => { state.query = q.trim(); close(); input.blur(); clearPostHash?.(); if (state.view === 'post') state.view = 'all'; renderAll(); window.scrollTo({ top: 0, behavior: 'smooth' }); };
+  const openForum = (id) => { state.channel = id; state.author = null; state.query = ''; input.value = ''; close(); input.blur(); clearPostHash?.(); if (state.view === 'post') state.view = 'all'; renderAll(); window.scrollTo({ top: 0, behavior: 'smooth' }); };
+  const draw = () => {
+    const q = input.value.trim();
+    if (!q) { close(); if (state.query) { state.query = ''; renderFeed(); } return; }
+    const forums = matchForums(q);
+    const words = q.replace(/^d\//i, '');
+    box.innerHTML = `<button type="button" class="sg-item sg-query" data-q="${esc(words)}"><svg><use href="#i-search"/></svg><span>Buscar posts con <b>${esc(words)}</b></span></button>
+      ${forums.length ? `<div class="sg-head">Foros</div>` : ''}
+      ${forums.map((c) => `<button type="button" class="sg-item sg-forum" data-forum="${esc(c.id)}">
+        <span class="sg-icon" style="background:${suggestColor(c.id)}">${esc(c.id[0].toUpperCase())}</span>
+        <span class="sg-text"><b>d/${esc(c.id)}</b><small>${esc(forumLine(c))}</small></span></button>`).join('')}
+      ${forums.length ? '' : '<p class="sg-empty">No hay foros con ese nombre. Puedes crearlo con el botón + de Comunidades.</p>'}`;
+    box.hidden = false; sel = -1;
+  };
+  input.addEventListener('input', draw);
+  input.addEventListener('focus', () => { if (input.value.trim()) draw(); });
+  input.addEventListener('keydown', (e) => {
+    const list = items();
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      if (box.hidden || !list.length) return;
+      e.preventDefault();
+      sel = (sel + (e.key === 'ArrowDown' ? 1 : -1) + list.length) % list.length;
+      list.forEach((b, i) => b.classList.toggle('on', i === sel));
+      list[sel].scrollIntoView({ block: 'nearest' });
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      const b = list[sel];
+      if (b?.dataset.forum) openForum(b.dataset.forum); else searchPosts(input.value.replace(/^d\//i, ''));
+    } else if (e.key === 'Escape') close();
+  });
+  box.addEventListener('mousedown', (e) => e.preventDefault()); // que el clic no cierre la lista antes de tiempo
+  box.addEventListener('click', (e) => {
+    const b = e.target.closest('.sg-item');
+    if (!b) return;
+    if (b.dataset.forum) openForum(b.dataset.forum); else searchPosts(b.dataset.q);
+  });
+  input.addEventListener('blur', () => setTimeout(close, 120));
+  document.addEventListener('click', (e) => { if (!e.target.closest('.search')) close(); });
+}
 function renderChannelSelect() {
   const sel = $('#post-channel');
   const v = sel.value;
@@ -2980,11 +3106,13 @@ function renderCommunityBanner() {
   const c = state.channel && !state.author && state.view !== 'post' && state.view !== 'messages' ? chan(state.channel) : null;
   if (!c) { el.hidden = true; el.innerHTML = ''; return; }
   const n = state.posts.filter((p) => p.channel === c.id).length;
+  const joined = isMember(c.id);
   el.hidden = false;
   el.innerHTML = `<span class="comm-icon comm-lg">${esc((c.name || c.id)[0])}</span>
-    <div><h2>d/${esc(c.id)}</h2><div class="muted">${esc(c.name)} · ${n} post${n === 1 ? '' : 's'}${c.owner_id ? ` · creada por u/${esc(profileOf(c.owner_id).username)}` : ''}</div>
+    <div><h2>d/${esc(c.id)}</h2><div class="muted">${esc(c.name)} · ${membersLabel(memberCount(c.id))} · ${n} post${n === 1 ? '' : 's'}${c.owner_id ? ` · creada por u/${esc(profileOf(c.owner_id).username)}` : ''}</div>
     ${c.description ? `<p class="bio">${esc(c.description)}</p>` : ''}</div>
-    <div class="actions"><button class="icon-btn" data-act="close-channel" aria-label="Salir de la comunidad" title="Volver al inicio"><svg><use href="#i-x"/></svg></button></div>`;
+    <div class="actions"><button type="button" class="btn btn-sm join-comm ${joined ? 'joined' : 'btn-primary'}" data-act="join-comm" data-ch="${esc(c.id)}" aria-pressed="${joined}">${joined ? 'Unido' : 'Unirse'}</button>
+      <button class="icon-btn" data-act="close-channel" aria-label="Volver al inicio" title="Volver al inicio"><svg><use href="#i-x"/></svg></button></div>`;
 }
 
 // Cambios en vivo de comentarios, notificaciones, reacciones y comunidades
@@ -3015,6 +3143,15 @@ const extrasLive = {
   },
   onReaction(r, on) { if (r?.message_id) applyReaction(r, on); },
   onCommunity(c) { addCommunities([c]); renderNav(); },
+  onMember(m, on) {
+    if (!m?.community_id) return;
+    if (m.user_id) setMember(m.community_id, m.user_id, on);
+    else { // al salir, la base solo manda la comunidad: se vuelve a contar
+      api.listMembers?.().then((list) => { xs.members = {}; list.forEach((x) => setMember(x.community_id, x.user_id, true)); renderNav(); renderCommunityBanner(); }).catch(() => {});
+      return;
+    }
+    renderNav(); renderCommunityBanner();
+  },
 };
 
 // ---------- Instalar Droppit como app ----------
@@ -3141,7 +3278,7 @@ function bind() {
     if (s) { state.sort = s.dataset.sort; renderNav(); renderFeed(); }
   });
   let qTimer;
-  $('#search').addEventListener('input', (e) => { clearTimeout(qTimer); qTimer = setTimeout(() => { state.query = e.target.value.trim(); renderFeed(); }, 150); });
+  setupSearchSuggest();
 
   // Acciones dentro del feed / personas / banner
   document.addEventListener('click', (e) => {
@@ -3165,6 +3302,7 @@ function bind() {
     if (act === 'block') toggleBlock(a.dataset.uid);
     if (act === 'back') leavePost();
     if (act === 'close-channel') { state.channel = null; renderAll(); }
+    if (act === 'join-comm') toggleJoin(a.dataset.ch, a);
     if (act === 'follow') toggleFollow(a.dataset.uid);
     if (act === 'author') { state.author = a.dataset.uid; state.channel = null; renderAll(); window.scrollTo({ top: 0, behavior: 'smooth' }); }
     if (act === 'channel') { state.channel = a.dataset.ch; state.author = null; renderAll(); window.scrollTo({ top: 0, behavior: 'smooth' }); }
