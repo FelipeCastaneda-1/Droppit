@@ -3,7 +3,7 @@
 // Se carga después de app.js.
 (() => {
 const { $, $$, state, toast, mediaKind, guessKind, urlToFile, setFile, setCommentFile, stopSpeech, renderAll } = window.DroppitInner;
-const EN_DICT = {"Volver al feed":"Back to feed","Inicia sesión para publicar archivos.":"Log in to post files.","Inicia sesión para comentar.":"Log in to comment.","Bienvenido al corazón de internet":"Welcome to the heart of the internet",
+const EN_DICT = {"Continuar con tu correo":"Continue with your email","Entrar con un código al correo":"Log in with an email code","Crear cuenta nueva":"Create a new account","Al continuar, aceptas las":"By continuing, you accept the","y confirmas que leíste la":"and confirm you read the",". Todo lo que publicas es público.":". Everything you post is public.","Foros":"Forums","Buscar posts con":"Search posts with","No hay foros con ese nombre. Puedes crearlo con el botón + de Comunidades.":"No forums with that name. You can create it with the + button next to Communities.","Volver al feed":"Back to feed","Inicia sesión para publicar archivos.":"Log in to post files.","Inicia sesión para comentar.":"Log in to comment.","Bienvenido al corazón de internet":"Welcome to the heart of the internet",
   "Únete a comunidades, vota lo mejor, sigue a la gente que te interesa y escucha los posts en voz alta.":"Join communities, vote for the best, follow people you like and listen to posts out loud.",
   "Entrar":"Log in",
   "Crear cuenta":"Sign up",

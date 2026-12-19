@@ -2945,6 +2945,77 @@ function addCommunities(list) {
   });
   renderChannelSelect();
 }
+// ---------- Buscador: mientras escribes aparecen los foros (como d/anime) ----------
+// Enter o "Buscar posts" filtra las publicaciones; tocar un foro lo abre.
+const SUGGEST_COLORS = ['#2f7bff', '#16a34a', '#e11d74', '#ea580c', '#7c3aed', '#0891b2', '#dc2626', '#ca8a04'];
+function suggestColor(id) { let h = 0; for (const ch of id) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return SUGGEST_COLORS[h % SUGGEST_COLORS.length]; }
+const fold = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+function matchForums(q) {
+  const t = fold(q).replace(/^d\//, '').trim();
+  if (!t) return [];
+  const scored = [];
+  CHANNELS.forEach((c) => {
+    const id = fold(c.id), name = fold(c.name), desc = fold(c.description);
+    const s = id.startsWith(t) ? 0 : name.startsWith(t) ? 1 : id.includes(t) || name.includes(t) ? 2 : desc.includes(t) ? 3 : -1;
+    if (s >= 0) scored.push([s, c]);
+  });
+  return scored.sort((a, b) => a[0] - b[0] || a[1].id.localeCompare(b[1].id)).slice(0, 8).map((x) => x[1]);
+}
+function forumLine(c) {
+  const posts = state.posts.filter((p) => p.channel === c.id);
+  const last = posts.slice().sort((a, b) => new Date(b.created_at) - new Date(a.created_at))[0];
+  if (last?.title) return last.title;
+  if (c.description) return c.description;
+  return `${posts.length} post${posts.length === 1 ? '' : 's'} · ${c.name}`;
+}
+function setupSearchSuggest() {
+  const input = $('#search');
+  const box = document.createElement('div');
+  box.id = 'search-suggest'; box.className = 'search-suggest'; box.hidden = true; box.setAttribute('role', 'listbox');
+  input.closest('.search').appendChild(box);
+  input.setAttribute('autocomplete', 'off');
+  let sel = -1;
+  const items = () => $$('.sg-item', box);
+  const close = () => { box.hidden = true; sel = -1; };
+  const searchPosts = (q) => { state.query = q.trim(); close(); input.blur(); clearPostHash?.(); if (state.view === 'post') state.view = 'all'; renderAll(); window.scrollTo({ top: 0, behavior: 'smooth' }); };
+  const openForum = (id) => { state.channel = id; state.author = null; state.query = ''; input.value = ''; close(); input.blur(); clearPostHash?.(); if (state.view === 'post') state.view = 'all'; renderAll(); window.scrollTo({ top: 0, behavior: 'smooth' }); };
+  const draw = () => {
+    const q = input.value.trim();
+    if (!q) { close(); if (state.query) { state.query = ''; renderFeed(); } return; }
+    const forums = matchForums(q);
+    const words = q.replace(/^d\//i, '');
+    box.innerHTML = `<button type="button" class="sg-item sg-query" data-q="${esc(words)}"><svg><use href="#i-search"/></svg><span>Buscar posts con <b>${esc(words)}</b></span></button>
+      ${forums.length ? `<div class="sg-head">Foros</div>` : ''}
+      ${forums.map((c) => `<button type="button" class="sg-item sg-forum" data-forum="${esc(c.id)}">
+        <span class="sg-icon" style="background:${suggestColor(c.id)}">${esc(c.id[0].toUpperCase())}</span>
+        <span class="sg-text"><b>d/${esc(c.id)}</b><small>${esc(forumLine(c))}</small></span></button>`).join('')}
+      ${forums.length ? '' : '<p class="sg-empty">No hay foros con ese nombre. Puedes crearlo con el botón + de Comunidades.</p>'}`;
+    box.hidden = false; sel = -1;
+  };
+  input.addEventListener('input', draw);
+  input.addEventListener('focus', () => { if (input.value.trim()) draw(); });
+  input.addEventListener('keydown', (e) => {
+    const list = items();
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      if (box.hidden || !list.length) return;
+      e.preventDefault();
+      sel = (sel + (e.key === 'ArrowDown' ? 1 : -1) + list.length) % list.length;
+      list.forEach((b, i) => b.classList.toggle('on', i === sel));
+      list[sel].scrollIntoView({ block: 'nearest' });
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      const b = list[sel];
+      if (b?.dataset.forum) openForum(b.dataset.forum); else searchPosts(input.value.replace(/^d\//i, ''));
+    } else if (e.key === 'Escape') close();
+  });
+  box.addEventListener('mousedown', (e) => e.preventDefault()); // que el clic no cierre la lista antes de tiempo
+  box.addEventListener('click', (e) => {
+    const b = e.target.closest('.sg-item');
+    if (!b) return;
+    if (b.dataset.forum) openForum(b.dataset.forum); else searchPosts(b.dataset.q);
+  });
+  input.addEventListener('blur', () => setTimeout(close, 120));
+}
 function renderChannelSelect() {
   const sel = $('#post-channel');
   const v = sel.value;
@@ -3141,7 +3212,7 @@ function bind() {
     if (s) { state.sort = s.dataset.sort; renderNav(); renderFeed(); }
   });
   let qTimer;
-  $('#search').addEventListener('input', (e) => { clearTimeout(qTimer); qTimer = setTimeout(() => { state.query = e.target.value.trim(); renderFeed(); }, 150); });
+  setupSearchSuggest();
 
   // Acciones dentro del feed / personas / banner
   document.addEventListener('click', (e) => {

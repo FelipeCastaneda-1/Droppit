@@ -1,0 +1,88 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 240" role="img" aria-label="Cuatro gotas de Droppit conversando en una banca del parque">
+  <defs>
+    <linearGradient id="gb-sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#eef4ff" stop-opacity="0" />
+      <stop offset=".55" stop-color="#e3edff" />
+      <stop offset="1" stop-color="#d7e7ff" />
+    </linearGradient>
+    <linearGradient id="gb-grass" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#8fd36b" />
+      <stop offset="1" stop-color="#5fb548" />
+    </linearGradient>
+    <linearGradient id="gb-blue" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5a9bff" /><stop offset="1" stop-color="#2f6ff0" /></linearGradient>
+    <linearGradient id="gb-pink" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff8fbf" /><stop offset="1" stop-color="#e2458b" /></linearGradient>
+    <linearGradient id="gb-teal" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5fe0d0" /><stop offset="1" stop-color="#14a89a" /></linearGradient>
+    <linearGradient id="gb-gold" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffd36a" /><stop offset="1" stop-color="#f29a1f" /></linearGradient>
+    <symbol id="gb-drop" viewBox="0 0 60 76"><path d="M30 2 C36 15 58 33 58 50 A28 26 0 0 1 2 50 C2 33 24 15 30 2 Z" /></symbol>
+  </defs>
+  <rect width="360" height="240" fill="url(#gb-sky)" />
+  <!-- Ciudad al fondo -->
+  <g fill="#c9d9f5" opacity=".8">
+    <rect x="18" y="92" width="44" height="70" rx="4" /><rect x="66" y="74" width="34" height="88" rx="4" />
+    <rect x="262" y="84" width="40" height="78" rx="4" /><rect x="306" y="100" width="40" height="62" rx="4" />
+  </g>
+  <g fill="#e6eefc" opacity=".9">
+    <rect x="26" y="102" width="8" height="8" rx="2" /><rect x="44" y="102" width="8" height="8" rx="2" /><rect x="26" y="120" width="8" height="8" rx="2" /><rect x="44" y="120" width="8" height="8" rx="2" />
+    <rect x="74" y="86" width="7" height="7" rx="2" /><rect x="86" y="86" width="7" height="7" rx="2" /><rect x="74" y="102" width="7" height="7" rx="2" /><rect x="86" y="102" width="7" height="7" rx="2" />
+    <rect x="270" y="96" width="8" height="8" rx="2" /><rect x="286" y="96" width="8" height="8" rx="2" /><rect x="270" y="114" width="8" height="8" rx="2" /><rect x="286" y="114" width="8" height="8" rx="2" />
+    <rect x="314" y="110" width="8" height="8" rx="2" /><rect x="330" y="110" width="8" height="8" rx="2" />
+  </g>
+  <!-- Árboles -->
+  <g>
+    <rect x="128" y="112" width="7" height="44" rx="3" fill="#9b6b43" /><circle cx="131" cy="104" r="24" fill="#7cc95a" /><circle cx="117" cy="114" r="15" fill="#6dbb4c" />
+    <rect x="232" y="116" width="7" height="40" rx="3" fill="#9b6b43" /><circle cx="236" cy="108" r="21" fill="#7cc95a" /><circle cx="250" cy="117" r="13" fill="#6dbb4c" />
+  </g>
+  <!-- Pasto -->
+  <path d="M0 160 Q90 148 180 156 T360 152 V240 H0 Z" fill="url(#gb-grass)" />
+  <!-- Banca -->
+  <g>
+    <rect x="58" y="160" width="244" height="12" rx="5" fill="#c98a4f" />
+    <rect x="58" y="140" width="244" height="9" rx="4" fill="#b97a42" />
+    <rect x="58" y="124" width="244" height="9" rx="4" fill="#b97a42" />
+    <rect x="72" y="170" width="9" height="40" rx="3" fill="#6b4a2f" /><rect x="279" y="170" width="9" height="40" rx="3" fill="#6b4a2f" />
+    <rect x="70" y="120" width="7" height="52" rx="3" fill="#6b4a2f" /><rect x="283" y="120" width="7" height="52" rx="3" fill="#6b4a2f" />
+  </g>
+  <!-- Gota azul: cuenta algo, con la mano arriba -->
+  <g transform="translate(78 96)">
+    <use href="#gb-drop" width="56" height="70" fill="url(#gb-blue)" />
+    <ellipse cx="20" cy="44" rx="3.6" ry="4.6" fill="#0f1b4c" /><ellipse cx="34" cy="44" rx="3.6" ry="4.6" fill="#0f1b4c" />
+    <circle cx="21" cy="42.6" r="1.2" fill="#fff" /><circle cx="35" cy="42.6" r="1.2" fill="#fff" />
+    <path d="M21 53 Q27 60 33 53 Z" fill="#0f1b4c" />
+    <path d="M52 40 Q62 30 60 20" fill="none" stroke="#2f6ff0" stroke-width="6" stroke-linecap="round" />
+    <path d="M20 70 v10 M36 70 v10" stroke="#2f6ff0" stroke-width="6" stroke-linecap="round" />
+  </g>
+  <!-- Gota rosada: se ríe -->
+  <g transform="translate(136 100)">
+    <use href="#gb-drop" width="52" height="66" fill="url(#gb-pink)" />
+    <path d="M15 41 q3.5 -4 7 0 M30 41 q3.5 -4 7 0" fill="none" stroke="#4a0f2c" stroke-width="2.6" stroke-linecap="round" />
+    <path d="M18 49 Q26 59 34 49 Z" fill="#4a0f2c" />
+    <circle cx="12" cy="48" r="3" fill="#ffc2dc" opacity=".7" /><circle cx="40" cy="48" r="3" fill="#ffc2dc" opacity=".7" />
+    <path d="M18 66 v10 M33 66 v10" stroke="#e2458b" stroke-width="6" stroke-linecap="round" />
+  </g>
+  <!-- Gota verde agua: escucha con el celular -->
+  <g transform="translate(190 98)">
+    <use href="#gb-drop" width="54" height="68" fill="url(#gb-teal)" />
+    <ellipse cx="20" cy="43" rx="3.4" ry="4.4" fill="#063b36" /><ellipse cx="33" cy="43" rx="3.4" ry="4.4" fill="#063b36" />
+    <circle cx="21" cy="41.8" r="1.1" fill="#fff" /><circle cx="34" cy="41.8" r="1.1" fill="#fff" />
+    <path d="M21 52 Q27 56 33 52" fill="none" stroke="#063b36" stroke-width="2.6" stroke-linecap="round" />
+    <rect x="-6" y="46" width="11" height="17" rx="2.5" fill="#1f2937" transform="rotate(-12 0 54)" /><rect x="-4.5" y="48" width="8" height="12" rx="1.5" fill="#8ec5ff" transform="rotate(-12 0 54)" />
+    <path d="M19 68 v10 M35 68 v10" stroke="#14a89a" stroke-width="6" stroke-linecap="round" />
+  </g>
+  <!-- Gota amarilla: saluda -->
+  <g transform="translate(244 94)">
+    <use href="#gb-drop" width="56" height="70" fill="url(#gb-gold)" />
+    <ellipse cx="21" cy="45" rx="3.6" ry="4.6" fill="#4a2a05" /><ellipse cx="35" cy="45" rx="3.6" ry="4.6" fill="#4a2a05" />
+    <circle cx="22" cy="43.6" r="1.2" fill="#fff" /><circle cx="36" cy="43.6" r="1.2" fill="#fff" />
+    <path d="M22 54 Q28 59 34 54" fill="none" stroke="#4a2a05" stroke-width="2.8" stroke-linecap="round" />
+    <path d="M54 44 Q64 36 64 24" fill="none" stroke="#f29a1f" stroke-width="6" stroke-linecap="round" />
+    <circle cx="64" cy="21" r="5" fill="#f29a1f" />
+    <path d="M20 70 v10 M36 70 v10" stroke="#f29a1f" stroke-width="6" stroke-linecap="round" />
+  </g>
+  <!-- Burbujas de conversación -->
+  <g>
+    <rect x="96" y="56" width="40" height="24" rx="12" fill="#fff" /><path d="M110 79 l-4 9 l10 -8 Z" fill="#fff" />
+    <circle cx="108" cy="68" r="2.6" fill="#2f6ff0" /><circle cx="116" cy="68" r="2.6" fill="#2f6ff0" /><circle cx="124" cy="68" r="2.6" fill="#2f6ff0" />
+    <rect x="222" y="58" width="36" height="22" rx="11" fill="#fff" /><path d="M234 79 l2 9 l6 -9 Z" fill="#fff" />
+    <path d="M233 69 q3 -5 6 0 q3 5 6 0" fill="none" stroke="#e2458b" stroke-width="2.4" stroke-linecap="round" />
+  </g>
+</svg>
