@@ -3,7 +3,7 @@
 // Se carga después de app.js.
 (() => {
 const { $, $$, state, toast, mediaKind, guessKind, urlToFile, setFile, setCommentFile, stopSpeech, renderAll } = window.DroppitInner;
-const EN_DICT = {"Mis comunidades":"My communities","Unirse":"Join","Unido":"Joined","Inicia sesión para unirte a comunidades.":"Log in to join communities.","Continuar con tu correo":"Continue with your email","Entrar con un código al correo":"Log in with an email code","Crear cuenta nueva":"Create a new account","Al continuar, aceptas las":"By continuing, you accept the","y confirmas que leíste la":"and confirm you read the",". Todo lo que publicas es público.":". Everything you post is public.","Foros":"Forums","Buscar posts con":"Search posts with","No hay foros con ese nombre. Puedes crearlo con el botón + de Comunidades.":"No forums with that name. You can create it with the + button next to Communities.","Volver al feed":"Back to feed","Inicia sesión para publicar archivos.":"Log in to post files.","Inicia sesión para comentar.":"Log in to comment.","Bienvenido al corazón de internet":"Welcome to the heart of the internet",
+const EN_DICT = {"Instalar Droppit":"Install Droppit","Entendido":"Got it","Queda como una app en tu celular, con su ícono y sin la barra del navegador. Es gratis y no pasa por ninguna tienda.":"It stays as an app on your phone, with its icon and no browser bar. It is free and does not go through any store.","Mis comunidades":"My communities","Unirse":"Join","Unido":"Joined","Inicia sesión para unirte a comunidades.":"Log in to join communities.","Continuar con tu correo":"Continue with your email","Entrar con un código al correo":"Log in with an email code","Crear cuenta nueva":"Create a new account","Al continuar, aceptas las":"By continuing, you accept the","y confirmas que leíste la":"and confirm you read the",". Todo lo que publicas es público.":". Everything you post is public.","Foros":"Forums","Buscar posts con":"Search posts with","No hay foros con ese nombre. Puedes crearlo con el botón + de Comunidades.":"No forums with that name. You can create it with the + button next to Communities.","Volver al feed":"Back to feed","Inicia sesión para publicar archivos.":"Log in to post files.","Inicia sesión para comentar.":"Log in to comment.","Bienvenido al corazón de internet":"Welcome to the heart of the internet",
   "Únete a comunidades, vota lo mejor, sigue a la gente que te interesa y escucha los posts en voz alta.":"Join communities, vote for the best, follow people you like and listen to posts out loud.",
   "Entrar":"Log in",
   "Crear cuenta":"Sign up",
@@ -484,4 +484,54 @@ async function fileFromDrop(dt) {
     }
   });
 })();
+
+// ---------- Instalar la app desde cualquier pantalla (también en celular) ----------
+// Chrome y Edge avisan cuando se puede instalar; en iPhone, o si el link se abrió dentro de
+// WhatsApp o Instagram, se muestran los pasos para hacerlo a mano.
+(function setupInstallAnywhere() {
+  const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+  const btns = [$('#install-top'), $('#install-menu')].filter(Boolean);
+  if (standalone || !btns.length) return;
+  btns.forEach((b) => { b.hidden = false; });
+  let evt = null;
+  addEventListener('beforeinstallprompt', (e) => { evt = e; });
+  addEventListener('appinstalled', () => { evt = null; btns.forEach((b) => { b.hidden = true; }); });
+  const ua = navigator.userAgent;
+  const ios = /iphone|ipad|ipod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const inApp = /Instagram|FBAN|FBAV|FB_IAB|WhatsApp|Line\/|TikTok|Snapchat|; wv\)/i.test(ua);
+  const iosSafari = ios && !/CriOS|FxiOS|EdgiOS/i.test(ua) && !inApp;
+  function steps() {
+    if (ios && !iosSafari) return ['Este navegador no deja instalar apps.', 'Toca los tres puntos o el botón de compartir y elige <b>Abrir en Safari</b>.', 'Ya en Safari, toca <b>Compartir</b> (el cuadro con la flecha hacia arriba).', 'Elige <b>Agregar a inicio</b> y toca <b>Agregar</b>.'];
+    if (ios) return ['Toca <b>Compartir</b> (el cuadro con la flecha hacia arriba), abajo en Safari.', 'Baja y elige <b>Agregar a inicio</b>.', 'Toca <b>Agregar</b>. Droppit queda con su ícono en tu pantalla.'];
+    return ['Si abriste el link desde WhatsApp, Instagram u otra app, toca los <b>tres puntos ⋮</b> de arriba a la derecha y elige <b>Abrir en Chrome</b>.', 'Ya en Chrome, toca los <b>tres puntos ⋮</b>.', 'Elige <b>Instalar app</b> o <b>Agregar a la pantalla principal</b> y confirma.'];
+  }
+  function showHelp() {
+    $('#install-help')?.remove();
+    const m = document.createElement('section');
+    m.id = 'install-help'; m.className = 'ih-modal'; m.setAttribute('role', 'dialog'); m.setAttribute('aria-modal', 'true');
+    m.innerHTML = `<div class="ih-card">
+      <img src="icons/icon-192.png" alt="" class="ih-icon">
+      <h2>Instalar Droppit</h2>
+      <p class="ih-sub">Queda como una app en tu celular, con su ícono y sin la barra del navegador. Es gratis y no pasa por ninguna tienda.</p>
+      <ol class="ih-steps">${steps().map((s) => `<li>${s}</li>`).join('')}</ol>
+      <button type="button" class="btn btn-primary btn-block" data-ih-close>Entendido</button></div>`;
+    m.addEventListener('click', (e) => { if (e.target === m || e.target.closest('[data-ih-close]')) m.remove(); });
+    document.body.appendChild(m);
+  }
+  btns.forEach((b) => b.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    $('#user-dropdown') && ($('#user-dropdown').hidden = true);
+    if (evt) {
+      const p = evt; evt = null;
+      p.prompt();
+      const r = await p.userChoice.catch(() => null);
+      if (r?.outcome === 'accepted') btns.forEach((x) => { x.hidden = true; });
+      return;
+    }
+    showHelp();
+  }));
+})();
+
+// En iPhone, pellizcar la pantalla no agranda la página (como en las apps)
+['gesturestart', 'gesturechange'].forEach((t) => document.addEventListener(t, (e) => e.preventDefault(), { passive: false }));
 })();
